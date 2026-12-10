@@ -135,7 +135,7 @@ function destroyMap(){if(MAP){MAP.map.remove();MAP=null}}
 function busIcon(st,opts={}){const t=busType(st.bus),rot=(st.dir==='N'?(at(st.km).brg+180):at(st.km).brg)%360,near=opts.nearest;
   return L.divIcon({className:'bm-wrap',iconSize:[60,60],iconAnchor:[30,30],html:`<div class="bm ${near?'near':''} ${opts.faded?'faded':''} ${st.estimated?'est':''}">
     ${near?'<span class="ring"></span>':''}<div class="rot" style="transform:rotate(${rot}deg) scale(${t==='aircon'?1.05:0.9})">${BUS_SVG[t]}</div>
-    ${near?`<span class="tag">Nearest · ${esc(opts.label||'')}</span>`:''}</div>`})}
+    ${near?`<span class="tag">${esc(opts.tag||'Nearest')} · ${esc(opts.label||'')}</span>`:''}</div>`})}
 function mountMap(id,opts){
   destroyMap();const el=document.getElementById(id);if(!el||!window.L)return;
   const map=L.map(el,{zoomControl:true,attributionControl:true,minZoom:9,maxZoom:18,zoomSnap:0.5});
@@ -155,7 +155,7 @@ function mountMap(id,opts){
 function updateMap(fit){
   if(!MAP)return;const o=MAP.opts,sts=o.states();const ids=new Set(sts.map(x=>x.st.bus.id));
   Object.keys(MAP.markers).forEach(id=>{if(!ids.has(id)){MAP.map.removeLayer(MAP.markers[id]);delete MAP.markers[id]}});
-  sts.forEach(({st,nearest,faded,label})=>{const p=at(st.km),k=st.bus.id,ic=busIcon(st,{nearest,faded,label});
+  sts.forEach(({st,nearest,faded,label,tag})=>{const p=at(st.km),k=st.bus.id,ic=busIcon(st,{nearest,faded,label,tag});
     if(!MAP.markers[k]){MAP.markers[k]=L.marker([p.lat,p.lng],{icon:ic,zIndexOffset:nearest?1000:0,keyboard:false}).addTo(MAP.map);
       MAP.markers[k].on('click',()=>{if(S.role==='passenger'){S.busId=k;S.view='bus';render()}})}
     else {const mk=MAP.markers[k];mk.setLatLng([p.lat,p.lng]);const key=`${nearest}|${faded}|${label}|${st.estimated}`;
@@ -171,30 +171,44 @@ function updateMap(fit){
 
 /* ---------- passenger: home ---------- */
 const tripDir=()=>S.dest?(S.dest.km<S.pick.km?'N':'S'):null;
-function upcoming(){const t=now(),dir=tripDir();
-  return BUSES.filter(b=>busType(b)===S.type).map(b=>busState(b,t)).map(st=>{const d=dir||bestDir(st,S.pick.km);return {st,m:eta(st,S.pick.km,d),dir:d}})
-    .filter(x=>x.m<=150).sort((a,b)=>a.m-b.m)}
+// Buses only show once the rider says where they're going, and only buses already heading that way
+// (including ones waiting at the terminal to leave that way).
+function upcoming(t=now()){const dir=tripDir();if(!dir)return [];const pk=S.pick.km;
+  return BUSES.filter(b=>busType(b)===S.type).map(b=>busState(b,t))
+    .filter(st=>st.dir===dir&&(dir==='S'?st.km<=pk+0.1:st.km>=pk-0.1))
+    .map(st=>({st,m:eta(st,pk,dir),dir})).filter(x=>x.m<=150).sort((a,b)=>a.m-b.m)}
+// When none is on the road yet: the next bus that will turn around at the terminal and start the rider's way.
+function nextDeparture(t=now()){const dir=tripDir();if(!dir)return null;const pk=S.pick.km,term=dir==='N'?LEN:0;
+  const c=BUSES.filter(b=>busType(b)===S.type).map(b=>busState(b,t)).filter(st=>st.dir!==dir)
+    .map(st=>({st,m:eta(st,pk,dir),leaves:eta(st,term,dir),dir})).sort((a,b)=>a.m-b.m);return c[0]||null}
 function viewHome(){
   return `<div class="stack">
     <div class="fld">
       <button class="fr" data-act="searchPick"><span class="dot" style="background:#0B1A13"></span><span class="ft"><small>Pick-up</small><b>${esc(S.pick.name)}</b></span><span class="ic">📍</span></button>
       <button class="fr" data-act="searchDest"><span class="dot" style="background:#0E9F5B"></span><span class="ft"><small>Going to</small>${S.dest?`<b>${esc(S.dest.name)}</b>`:'<b class="empty">Where are you going?</b>'}</span><span class="ic">🔍</span></button>
     </div>
-    <div class="mapcard"><div id="map" class="map" role="region" aria-label="Map of buses near your pick-up"></div><button class="recenter" data-act="recenter" aria-label="Show my pick-up and the nearest bus">◎</button></div>
+    <div class="mapcard"><div id="map" class="map" role="region" aria-label="Map of buses heading your way"></div><button class="recenter" data-act="recenter" aria-label="Show my pick-up and the nearest bus">◎</button></div>
     <div class="seg tabs2" role="tablist" aria-label="Bus type"><button role="tab" data-btype="aircon" aria-selected="${S.type==='aircon'}">Aircon</button><button role="tab" data-btype="ordinary" aria-selected="${S.type==='ordinary'}">Ordinary</button></div>
     <div class="stack" id="busList">${busRows()}</div>
     <p class="fine" style="text-align:center">No data where you are? In the pilot, text <b>BUS ${esc(S.pick.name.split(',').pop().trim().toUpperCase())}</b> to get the next arrivals by SMS.</p>
   </div>`}
 function busRows(){const ups=upcoming();const dir=tripDir();
-  if(!ups.length)return `<div class="card"><p class="fine">No ${S.type} buses heading to your pick-up in the next 2½ hours.</p></div>`;
+  if(!dir)return `<button class="card pickdest" data-act="searchDest"><b>Where are you going?</b><span class="fine">Choose your destination and we'll show only the buses heading your way, with the exact fare.</span></button>`;
+  if(!ups.length){const n=nextDeparture(),term=dir==='N'?'Oslob':'Cebu South Bus Terminal';
+    if(!n)return `<div class="card"><p class="fine">No ${S.type} buses heading your way right now.</p></div>`;
+    return `<div class="card"><p class="fine" style="margin:0 0 8px">No ${S.type} bus is heading ${dir==='N'?'to Cebu City':'to Oslob'} on the road yet.</p>
+      <button class="bus near" data-open="${n.st.bus.id}"><span class="bico">${BUS_SVG[busType(n.st.bus)]}</span>
+      <span class="t"><b>Bus ${n.st.bus.id} · ${n.st.bus.aircon?'Aircon':'Ordinary'} <span class="ntag">Next</span></b><span>Leaves ${term} in about ${mins(n.leaves)}. It's on its way into the terminal now.</span></span>
+      <span class="eta"><b>${mins(n.m)}</b><span>to you</span></span></button></div>`}
   return ups.slice(0,6).map(({st,m,dir:d},i)=>{const [lv,cl]=LEVEL[st.level];
     let where=st.status==='terminal'?`At ${st.dir==='N'?'Oslob':'the terminal'}, leaves in ${Math.ceil(st.left)} min`:st.estimated?`<span class="est">Last seen ${Math.round(st.lastSeenMin)} min ago ${esc(nearText(st.reportedKm))} · estimated</span>`:`Now ${esc(nearText(st.km))}`;
     if(st.status!=='terminal'&&st.dir!==d)where+=` · going to ${otherEnd(st)} first, then back`;
     return `<button class="bus ${i===0?'near':''}" data-open="${st.bus.id}"><span class="bico">${BUS_SVG[busType(st.bus)]}</span>
-      <span class="t"><b>Bus ${st.bus.id} · ${st.bus.aircon?'Aircon':'Ordinary'}${i===0?' <span class="ntag">Nearest</span>':''}</b><span>${dir?'':esc(dirName(d))+' · '}${where}</span><br><span class="pill ${cl}" style="margin-top:4px">${lv}</span></span>
+      <span class="t"><b>Bus ${st.bus.id} · ${st.bus.aircon?'Aircon':'Ordinary'}${i===0?' <span class="ntag">Nearest</span>':''}</b><span>${esc(dirName(d))} · ${where}</span><br><span class="pill ${cl}" style="margin-top:4px">${lv}</span></span>
       <span class="eta"><b>${mins(m)}</b><span>${st.estimated?'about · ':''}to you</span></span></button>`}).join('')}
 function homeMap(){
-  mountMap('map',{pick:S.pick,dest:S.dest,states:()=>{const ups=upcoming();return ups.slice(0,8).map((u,i)=>({st:u.st,nearest:i===0,faded:i>0,label:mins(u.m)}))}});
+  mountMap('map',{pick:S.pick,dest:S.dest,states:()=>{const ups=upcoming();if(!ups.length){const n=nextDeparture();return n?[{st:n.st,nearest:true,faded:false,tag:'Next',label:'leaves in '+mins(n.leaves)}]:[]}
+    return ups.slice(0,8).map((u,i)=>({st:u.st,nearest:i===0,faded:i>0,label:mins(u.m)}))}});
 }
 
 /* ---------- passenger: search and pin ---------- */
@@ -527,5 +541,5 @@ function glide(ts){requestAnimationFrame(glide);if(!MAP||document.hidden||ts-las
     const r=mk.getElement()&&mk.getElement().querySelector('.rot');if(r){const rot=(st.dir==='N'?p.brg+180:p.brg)%360;r.style.transform=r.style.transform.replace(/rotate\([^)]*\)/,`rotate(${rot}deg)`)}}}
 requestAnimationFrame(glide);
 if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(()=>{});
-window.__gsbus={busState,eta,BUSES,PLACES,TOWNS,LEN,fare,readToken,snap,S,render,dropoffs,checkAlerts};
+window.__gsbus={busState,eta,upcoming,nextDeparture,BUSES,PLACES,TOWNS,LEN,fare,readToken,snap,S,render,dropoffs,checkAlerts};
 })();
