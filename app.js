@@ -442,7 +442,9 @@ function render(){
     if(S.tab==='buses')body=S.view==='bus'?viewBus():S.view==='search'?viewSearch():S.view==='pin'?viewPin():viewHome();
     else body=S.view==='ticket'?viewTicket():S.view==='rate'?viewRate():viewTickets();
   } else if(S.role==='conductor')body=viewConductor();else body=viewOperator();
-  destroyMap();document.body.classList.toggle('cond',S.role==='conductor');
+  destroyMap();document.body.classList.toggle('cond',S.role==='conductor');document.body.classList.toggle('op',S.role==='operator');
+  document.getElementById('outer').innerHTML=`<div class="roles" role="group" aria-label="Demo views">${roleBtn('passenger','Passenger')}${roleBtn('conductor','Conductor')}${roleBtn('operator','Operator')}</div>
+    <p>${S.role==='passenger'?'What a rider sees on their phone':S.role==='conductor'?'What the conductor sees on the bus':''}</p>`;
   app.innerHTML=`<header class="top">${LOGO()}<span class="wm">Green<b>space</b> ${S.role==='conductor'?'Conductor':'Bus'}</span>
     <div class="roles" role="group" aria-label="Demo views">${roleBtn('passenger','Passenger')}${roleBtn('conductor','Conductor')}${roleBtn('operator','Operator')}</div></header>
     <main class="${S.role==='operator'?'wide':''}"><div class="demo"><span>Demo: simulated buses and payments.</span><button data-act="speed">${sp===1?'Speed up ×10':'Normal speed'}</button></div>${body}</main>
@@ -466,6 +468,7 @@ function tick(){
 }
 
 /* ---------- events ---------- */
+document.getElementById('outer').addEventListener('click',e=>{const b=e.target.closest('[data-role]');if(b){stopCamera();S.role=b.dataset.role;store.set('role',S.role);S.scan=null;S.view=S.role==='passenger'?'home':S.view;render()}});
 app.addEventListener('click',async e=>{
   const t=e.target.closest('button');if(!t)return;const d=t.dataset;
   if(d.role){stopCamera();S.role=d.role;store.set('role',d.role);S.scan=null;S.view=d.role==='passenger'?'home':S.view;return render()}

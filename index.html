@@ -184,10 +184,27 @@ input[type=search]{width:100%;border:1.5px solid var(--br);background:var(--s);b
 .tabs .ti svg{width:14px;height:24px}
 @media(max-width:900px){.tiles{grid-template-columns:1fr 1fr}.grid2{grid-template-columns:1fr}}
 @media(max-width:420px){.roles button{padding:6px 7px;font-size:12px}.wm span{display:none}}
+.outer{display:none}
+/* Phone frame on computer screens (like Greenspace Parking); real phones stay full-screen. Operator is a desk dashboard, so it stays full-width. */
+@media (min-width:761px){
+  body:not(.op){height:100vh;overflow:hidden;background:var(--bg)}
+  body:not(.op) .stage{height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px 24px;box-sizing:border-box}
+  body:not(.op) .outer{display:flex;flex-direction:column;align-items:center;gap:6px}
+  body:not(.op) .outer .roles{margin:0}
+  body:not(.op) .outer .roles button{padding:7px 14px;font-size:13px}
+  body:not(.op) .outer p{margin:0;font-size:13px;color:var(--mut)}
+  body:not(.op) .top .roles{display:none}
+  body:not(.op) .phone{width:390px;height:min(830px,calc(100vh - 110px));border:9px solid #0B1712;border-radius:46px;overflow:hidden;background:var(--bg);position:relative;flex:none;transform:translateZ(0);box-shadow:0 40px 80px -40px rgba(4,30,20,.55),0 0 0 1px rgba(0,0,0,.06)}
+  body:not(.op) #app{height:100%;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
+  body:not(.op) #app::-webkit-scrollbar{display:none}
+  body.cond{background:var(--bg)}
+  body.cond .phone{background:#0B1A13}
+  body:not(.op) .wm span{display:none}
+}
 </style>
 </head>
 <body>
-<div id="app"></div>
+<div class="stage"><div class="outer" id="outer"></div><div class="phone"><div id="app"></div></div></div>
 <script src="vendor/leaflet.js"></script>
 <script src="route.js"></script>
 <script src="vendor/qrcode.js"></script>
