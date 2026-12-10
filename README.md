@@ -1,7 +1,7 @@
 # Greenspace Bus (demo)
 
 See incoming buses, pay the fare in the app, and board with a QR ticket the conductor scans.
-Demo route: Cebu South Bus Terminal – Oslob, along Natalio Bacalso Avenue (about 115 km).
+Demo route: Cebu South Bus Terminal – Bato via Oslob and Santander, along Natalio Bacalso Avenue (about 140 km). The fleet is based at the Bato terminal; each bus type runs about every 30 km in each direction (20 buses), at an average 48 km/h including stops.
 
 Open `index.html` through any web server (tickets use the browser's crypto, which needs `https` or `localhost`).
 Three views, switched at the top: **Passenger**, **Conductor** and **Operator**.
