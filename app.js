@@ -121,7 +121,17 @@ const unb64u=s=>decodeURIComponent(escape(atob(s.replace(/-/g,'+').replace(/_/g,
 let keyP=null;const key=()=>keyP||(keyP=crypto.subtle.importKey('raw',new TextEncoder().encode(DEMO_KEY),{name:'HMAC',hash:'SHA-256'},false,['sign']));
 async function sign(s){return b64u(await crypto.subtle.sign('HMAC',await key(),new TextEncoder().encode(s))).slice(0,16)}
 const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
-async function makeToken(t){const body=b64uStr(JSON.stringify({i:t.id,b:t.bus,d:t.dir,fn:t.fromName,fk:+t.fromKm.toFixed(2),tn:t.toName,tk:+t.toKm.toFixed(2),p:t.type,n:t.name||'',a:t.total,v:t.date}));return `GSB2.${body}.${await sign(body)}`}
+// A ticket is for a trip (from → to, aircon or ordinary), not a bus. Valid on any bus going that way for 24 hours.
+const VALID_MS=24*3600*1000;
+async function makeToken(t){const body=b64uStr(JSON.stringify({i:t.id,c:t.aircon?'a':'o',d:t.dir,fn:t.fromName,fk:+t.fromKm.toFixed(2),tn:t.toName,tk:+t.toKm.toFixed(2),p:t.type,n:t.name||'',a:t.total,x:t.exp}));return `GSB2.${body}.${await sign(body)}`}
+const dayTime=ms=>new Date(ms).toLocaleString('en-PH',{weekday:'short',hour:'numeric',minute:'2-digit'});
+// Ticket status on this phone: paid (waiting to board), confirmed (scanned, with the bus), credited (unused after 24 h).
+function ticketsNow(){const list=store.get('tickets',[]),used=store.get('used',{});let credit=store.get('credit',0),changed=false;
+  list.forEach(t=>{if(!t.exp){t.exp=(t.at||Date.now())+VALID_MS;changed=true}
+    if(!t.bus&&used[t.id]){t.bus=used[t.id].bus;t.boardedAt=used[t.id].at;changed=true}
+    if(!t.bus&&!t.credited&&Date.now()>t.exp){t.credited=true;credit=Math.round((credit+t.total)*100)/100;changed=true}});
+  if(changed){store.set('tickets',list);store.set('credit',credit)}return list}
+const ticketState=t=>t.bus?'confirmed':t.credited?'credited':'paid';
 async function readToken(tok){const m=/^GSB2\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/.exec(String(tok||'').trim());if(!m)return {error:'Not a Greenspace ticket'};
   if(await sign(m[1])!==m[2])return {error:'Not a valid Greenspace ticket'};try{return {t:JSON.parse(unb64u(m[1]))}}catch(e){return {error:'Not a valid Greenspace ticket'}}}
 const shortCode=id=>`GSB-${id.slice(0,3)}-${id.slice(3,7)}`.toUpperCase();
@@ -164,7 +174,7 @@ function updateMap(fit){
   Object.keys(MAP.markers).forEach(id=>{if(!ids.has(id)){MAP.map.removeLayer(MAP.markers[id]);delete MAP.markers[id]}});
   sts.forEach(({st,nearest,faded,label,tag})=>{const p=at(st.km),k=st.bus.id,ic=busIcon(st,{nearest,faded,label,tag});
     if(!MAP.markers[k]){MAP.markers[k]=L.marker([p.lat,p.lng],{icon:ic,zIndexOffset:nearest?1000:0,keyboard:false}).addTo(MAP.map);
-      MAP.markers[k].on('click',()=>{if(S.role==='passenger'){S.busId=k;S.view='bus';render()}})}
+    }
     else {const mk=MAP.markers[k];mk.setLatLng([p.lat,p.lng]);const key=`${nearest}|${faded}|${label}|${st.estimated}`;
       if(mk._gsKey!==key){mk.setIcon(ic);mk.setZIndexOffset(nearest?1000:0)}}
     MAP.markers[k]._gsKey=`${nearest}|${faded}|${label}|${st.estimated}`;MAP.markers[k]._gsBus=st.bus});
@@ -188,31 +198,38 @@ function upcoming(t=now()){const dir=tripDir();if(!dir)return [];const pk=S.pick
 function nextDeparture(t=now()){const dir=tripDir();if(!dir)return null;const pk=S.pick.km,term=dir==='N'?LEN:0;
   const c=BUSES.filter(b=>busType(b)===S.type).map(b=>busState(b,t)).filter(st=>st.dir!==dir)
     .map(st=>({st,m:eta(st,pk,dir),leaves:eta(st,term,dir),dir})).sort((a,b)=>a.m-b.m);return c[0]||null}
-function viewHome(){
+function viewHome(){const dir=tripDir(),held=dir&&ticketsNow().find(t=>ticketState(t)==='paid'&&Math.abs(t.fromKm-S.pick.km)<0.3&&Math.abs(t.toKm-S.dest.km)<0.3&&t.aircon===(S.type==='aircon'));
+  const f=dir?fare(S.type==='aircon',S.pick.km,S.dest.km,'regular'):null,credit=store.get('credit',0);
   return `<div class="stack">
     <div class="fld">
       <button class="fr" data-act="searchPick"><span class="dot" style="background:#0B1A13"></span><span class="ft"><small>Pick-up</small><b>${esc(S.pick.name)}</b></span><span class="ic">📍</span></button>
       <button class="fr" data-act="searchDest"><span class="dot" style="background:#0E9F5B"></span><span class="ft"><small>Going to</small>${S.dest?`<b>${esc(S.dest.name)}</b>`:'<b class="empty">Where are you going?</b>'}</span><span class="ic">🔍</span></button>
     </div>
+    ${credit>0?`<div class="credit">You have <b>${peso(credit)}</b> credit from an unused ticket. It comes off your next trip.</div>`:''}
     <div class="mapcard"><div id="map" class="map" role="region" aria-label="Map of buses heading your way"></div><button class="recenter" data-act="recenter" aria-label="Show my pick-up and the nearest bus">◎</button></div>
-    <div class="seg tabs2" role="tablist" aria-label="Bus type"><button role="tab" data-btype="aircon" aria-selected="${S.type==='aircon'}">Aircon</button><button role="tab" data-btype="ordinary" aria-selected="${S.type==='ordinary'}">Ordinary</button></div>
+    ${dir?`<div class="seg tabs2" role="tablist" aria-label="Bus type"><button role="tab" data-btype="aircon" aria-selected="${S.type==='aircon'}">Aircon</button><button role="tab" data-btype="ordinary" aria-selected="${S.type==='ordinary'}">Ordinary</button></div>`:''}
     <div class="stack" id="busList">${busRows()}</div>
+    ${!dir?'':held?`<button class="btn" data-ticket="${held.id}">Show my ticket for this trip</button><p class="fine" style="text-align:center">Already paid · valid until ${esc(dayTime(held.exp))}</p>`
+      :`<div class="card trip"><div><p class="fine">${S.type==='aircon'?'Aircon':'Ordinary'} trip · ${f.km.toFixed(1)} km</p><b>${esc(S.pick.name)} → ${esc(S.dest.name)}</b></div><div class="tp">${peso(f.total)}</div></div>
+      <button class="btn" data-act="toPay">Pay for this trip</button>
+      <p class="fine" style="text-align:center">Pay ahead. Your ticket works on any ${S.type} bus going your way within 24 hours. Not used? It becomes credit for your next ride.</p>`}
     <p class="fine" style="text-align:center">No data where you are? In the pilot, text <b>BUS ${esc(S.pick.name.split(',').pop().trim().toUpperCase())}</b> to get the next arrivals by SMS.</p>
   </div>`}
+// Buses heading the rider's way. No bus numbers here: the rider learns their bus when the conductor scans the ticket.
 function busRows(){const ups=upcoming();const dir=tripDir();
-  if(!dir)return `<button class="card pickdest" data-act="searchDest"><b>Where are you going?</b><span class="fine">Choose your destination and we'll show only the buses heading your way, with the exact fare.</span></button>`;
+  if(!dir)return `<button class="card pickdest" data-act="searchDest"><b>Where are you going?</b><span class="fine">Choose your destination and we'll show the buses heading your way, with the exact fare.</span></button>`;
+  const tn=S.type==='aircon'?'Aircon':'Ordinary';
   if(!ups.length){const n=nextDeparture(),term=dir==='N'?'the Bato terminal':'Cebu South Bus Terminal';
     if(!n)return `<div class="card"><p class="fine">No ${S.type} buses heading your way right now.</p></div>`;
     return `<div class="card"><p class="fine" style="margin:0 0 8px">No ${S.type} bus is heading ${dir==='N'?'to Cebu City':'to '+END} on the road yet.</p>
-      <button class="bus near" data-open="${n.st.bus.id}"><span class="bico">${BUS_SVG[busType(n.st.bus)]}</span>
-      <span class="t"><b>Bus ${n.st.bus.id} · ${n.st.bus.aircon?'Aircon':'Ordinary'} <span class="ntag">Next</span></b><span>Leaves ${term} in about ${mins(n.leaves)}. It's on its way into the terminal now.</span></span>
-      <span class="eta"><b>${mins(n.m)}</b><span>to you</span></span></button></div>`}
-  return ups.slice(0,6).map(({st,m,dir:d},i)=>{const [lv,cl]=LEVEL[st.level];
-    let where=st.status==='terminal'?`At ${st.dir==='N'?'the Bato terminal':'Cebu South Bus Terminal'}, leaves in ${Math.ceil(st.left)} min`:st.estimated?`<span class="est">Last seen ${Math.round(st.lastSeenMin)} min ago ${esc(nearText(st.reportedKm))} · estimated</span>`:`Now ${esc(nearText(st.km))}`;
-    if(st.status!=='terminal'&&st.dir!==d)where+=` · going to ${otherEnd(st)} first, then back`;
-    return `<button class="bus ${i===0?'near':''}" data-open="${st.bus.id}"><span class="bico">${BUS_SVG[busType(st.bus)]}</span>
-      <span class="t"><b>Bus ${st.bus.id} · ${st.bus.aircon?'Aircon':'Ordinary'}${i===0?' <span class="ntag">Nearest</span>':''}</b><span>${esc(dirName(d))} · ${where}</span><br><span class="pill ${cl}" style="margin-top:4px">${lv}</span></span>
-      <span class="eta"><b>${mins(m)}</b><span>${st.estimated?'about · ':''}to you</span></span></button>`}).join('')}
+      <div class="bus near"><span class="bico">${BUS_SVG[busType(n.st.bus)]}</span>
+      <span class="t"><b>${tn} <span class="ntag">Next</span></b><span>Leaves ${term} in about ${mins(n.leaves)}.</span></span>
+      <span class="eta"><b>${mins(n.m)}</b><span>to you</span></span></div></div>`}
+  return `<p class="dh2">Coming your way · ${esc(dirName(dir))}</p>`+ups.slice(0,5).map(({st,m},i)=>{const [lv,cl]=LEVEL[st.level];
+    const where=st.status==='terminal'?`At ${st.dir==='N'?'the Bato terminal':'Cebu South Bus Terminal'}, leaves in ${Math.ceil(st.left)} min`:st.estimated?`<span class="est">Last seen ${Math.round(st.lastSeenMin)} min ago ${esc(nearText(st.reportedKm))} · estimated</span>`:`Now ${esc(nearText(st.km))}`;
+    return `<div class="bus ${i===0?'near':''}"><span class="bico">${BUS_SVG[busType(st.bus)]}</span>
+      <span class="t"><b>${tn}${i===0?' <span class="ntag">Nearest</span>':''}</b><span>${where}</span><br><span class="pill ${cl}" style="margin-top:4px">${lv}</span></span>
+      <span class="eta"><b>${mins(m)}</b><span>${st.estimated?'about · ':''}to you</span></span></div>`}).join('')}
 function homeMap(){
   mountMap('map',{pick:S.pick,dest:S.dest,states:()=>{const ups=upcoming();if(!ups.length){const n=nextDeparture();return n?[{st:n.st,nearest:true,faded:false,tag:'Next',label:'leaves in '+mins(n.leaves)}]:[]}
     return ups.slice(0,8).map((u,i)=>({st:u.st,nearest:i===0,faded:i>0,label:mins(u.m)}))}});
@@ -274,69 +291,60 @@ function useGps(onPin){
 }
 
 /* ---------- passenger: bus, fare, pay ---------- */
-function viewBus(){
-  const bus=BUSES.find(b=>b.id===S.busId),st=busState(bus),dir=tripDir()||bestDir(st,S.pick.km),m=eta(st,S.pick.km,dir);
-  const [lv,cl]=LEVEL[st.level];const wrongDir=false;
-  const f=S.dest?fare(bus.aircon,S.pick.km,S.dest.km,S.ptype):null;
-  return `<div class="stack">
-    <button class="back" data-act="home">‹ All buses</button>
-    <div class="row"><span class="bico lg">${BUS_SVG[busType(bus)]}</span><div><h1>Bus ${bus.id} · ${bus.aircon?'Aircon':'Ordinary'}</h1><p class="fine">${esc(dirName(st.dir))} · from ${esc(fromName(st))}</p></div></div>
-    <div class="card row" style="justify-content:space-between"><div><p class="fine">Arrives at your pick-up</p><div class="big" id="busEta">${m==null?'Passed':mins(m)}</div>
-      ${st.estimated?`<p class="est">Weak signal: last seen ${Math.round(st.lastSeenMin)} min ago, time estimated</p>`:''}
-      ${st.status!=='terminal'&&st.dir!==dir?`<p class="fine">Going to ${otherEnd(st)} first, then back ${dir==='N'?'toward Cebu City':'toward '+END}.</p>`:''}</div>
-      <div style="text-align:right"><span class="pill ${cl}">${lv}</span><p class="fine" style="margin-top:4px">${st.onboard} on board · ${bus.cap} seats</p></div></div>
-    <div class="fld"><div class="fr static"><span class="dot" style="background:#0B1A13"></span><span class="ft"><small>Pick-up</small><b>${esc(S.pick.name)}</b></span></div>
-      <button class="fr" data-act="searchDest"><span class="dot" style="background:#0E9F5B"></span><span class="ft"><small>Drop-off</small>${S.dest?`<b>${esc(S.dest.name)}</b>`:'<b class="empty">Where are you going?</b>'}</span><span class="ic">🔍</span></button></div>
-    ${!S.dest?`<div class="card"><p class="fine">Choose where you're going to see the fare.</p></div>`
-     :wrongDir?`<div class="card"><p class="err">This bus is going ${st.dir==='N'?'to Cebu City':'to '+END}, the other way. Choose a bus ${tripDir()==='N'?'to Cebu City':'to '+END}.</p></div>`
-     :m==null?`<div class="card"><p class="err">This bus has already passed your pick-up.</p></div>`
-     :`<div class="card stack" style="gap:10px">
+function viewPay(){if(!tripDir()){S.view='home';return viewHome()}
+  const ac=S.type==='aircon',f=fare(ac,S.pick.km,S.dest.km,S.ptype),credit=store.get('credit',0),use=Math.min(credit,f.total),due=Math.round((f.total-use)*100)/100;
+  return `<div class="stack"><button class="back" data-act="home">‹ Back</button><h1>Pay for your trip</h1>
+    <div class="fld"><div class="fr static"><span class="dot" style="background:#0B1A13"></span><span class="ft"><small>From</small><b>${esc(S.pick.name)}</b></span></div>
+      <div class="fr static"><span class="dot" style="background:#0E9F5B"></span><span class="ft"><small>To</small><b>${esc(S.dest.name)}</b></span></div></div>
+    <div class="card stack" style="gap:10px">
       <div><p class="lbl">Passenger</p><div class="seg">${Object.entries(TYPE).map(([k,v])=>`<button data-ptype="${k}" aria-pressed="${S.ptype===k}">${v}</button>`).join('')}</div>
         ${S.ptype!=='regular'?'<p class="fine" style="margin-top:6px">20% off. Show your ID to the conductor when you board.</p>':''}</div>
-      <div><div class="kv"><span>Distance on the route</span><b>${f.km.toFixed(1)} km</b></div><div class="kv"><span>Fare, ${bus.aircon?'aircon':'ordinary'}</span><b>${peso(f.base)}</b></div>
+      <div><div class="kv"><span>Distance on the route</span><b>${f.km.toFixed(1)} km</b></div><div class="kv"><span>Fare, ${ac?'aircon':'ordinary'}</span><b>${peso(f.base)}</b></div>
         ${f.disc?`<div class="kv"><span>${TYPE[S.ptype]} discount</span><b>−${peso(f.disc)}</b></div>`:''}
-        <div class="kv"><span>Booking fee</span><b>${peso(f.fee)}</b></div><div class="kv"><span><b>Total</b></span><b>${peso(f.total)}</b></div></div>
-      <p class="fine">Exact distance from your pick-up to your drop-off. Sample fares for the demo; the pilot uses the official fare matrix.</p></div>
-    <button class="btn" data-act="pay">Pay ${peso(f.total)}</button>
-    <p class="fine" style="text-align:center">If this bus is full, your ticket works on the next ${bus.aircon?'aircon':'ordinary'} bus going your way today.</p>`}
-  </div>`}
-function paySheet(){
-  const bus=BUSES.find(b=>b.id===S.busId),f=fare(bus.aircon,S.pick.km,S.dest.km,S.ptype);
-  const d=document.createElement('div');d.className='sheet';d.innerHTML=`<form class="panel" role="dialog" aria-label="Pay" id="payForm">
-    <h2>Pay ${peso(f.total)}</h2>
-    <label class="lbl" for="pname">Your first name (so the conductor knows your stop)</label><input type="text" id="pname" maxlength="24" placeholder="e.g. Juan" value="${esc(store.get('name',''))}">
-    <div class="gcash"><span class="lg">G</span><div><b style="color:#0B1A13">GCash</b><p class="fine">Demo: no money is charged.</p></div></div>
-    <div class="kv"><span>Bus ${bus.id} · ${esc(S.pick.name)} → ${esc(S.dest.name)}</span><b>${peso(f.total)}</b></div>
-    <button class="btn" id="confirmPay" type="submit">Confirm payment</button><button class="btn g" id="cancelPay" type="button">Cancel</button></form>`;
-  document.body.appendChild(d);
-  d.querySelector('#cancelPay').onclick=()=>d.remove();
-  d.querySelector('#payForm').onsubmit=async e=>{e.preventDefault();const b=d.querySelector('#confirmPay');b.disabled=true;b.textContent='Paying…';
-    const name=d.querySelector('#pname').value.trim();store.set('name',name);
-    const id=Array.from(crypto.getRandomValues(new Uint8Array(6)),x=>x.toString(36).padStart(2,'0')).join('').slice(0,10);
-    const t={id,bus:bus.id,aircon:bus.aircon,dir:tripDir(),fromName:S.pick.name,fromKm:S.pick.km,toName:S.dest.name,toKm:S.dest.km,type:S.ptype,name,total:f.total,date:today(),at:Date.now()};
-    t.token=await makeToken(t);const list=store.get('tickets',[]);list.unshift(t);store.set('tickets',list.slice(0,50));
-    setTimeout(()=>{d.remove();S.tab='tickets';S.view='ticket';S.ticketId=id;render();toast('Paid. Show this ticket when you board.')},600)};
-}
+        <div class="kv"><span>Booking fee</span><b>${peso(f.fee)}</b></div>
+        ${use?`<div class="kv"><span>Credit from an unused ticket</span><b>−${peso(use)}</b></div>`:''}
+        <div class="kv"><span><b>To pay</b></span><b>${peso(due)}</b></div></div>
+      <p class="fine">Valid on any ${ac?'aircon':'ordinary'} bus going ${tripDir()==='N'?'to Cebu City':'to '+END} for 24 hours. Not used? The full amount goes back to you as credit. Sample fares for the demo.</p></div>
+    <label class="lbl" for="pname">Your first name (optional, so the conductor knows your stop)</label><input type="text" id="pname" maxlength="24" placeholder="e.g. Juan" value="${esc(store.get('name',''))}">
+    <div class="gcash"><span class="lg">G</span><div><b style="color:#0B1A13">${due?'GCash':'Paid with credit'}</b><p class="fine">Demo: no money is charged.</p></div></div>
+    <button class="btn" id="confirmPay" data-act="confirmPay">${due?'Pay '+peso(due):'Use credit · '+peso(use)}</button></div>`}
+async function confirmPay(btn){
+  const ac=S.type==='aircon',f=fare(ac,S.pick.km,S.dest.km,S.ptype),credit=store.get('credit',0),use=Math.min(credit,f.total);
+  btn.disabled=true;btn.textContent='Paying…';const name=(document.getElementById('pname')||{}).value?.trim()||'';store.set('name',name);
+  const id=Array.from(crypto.getRandomValues(new Uint8Array(6)),x=>x.toString(36).padStart(2,'0')).join('').slice(0,10),at=Date.now();
+  const t={id,aircon:ac,dir:tripDir(),fromName:S.pick.name,fromKm:S.pick.km,toName:S.dest.name,toKm:S.dest.km,type:S.ptype,name,total:f.total,credit:use,charged:Math.round((f.total-use)*100)/100,at,exp:at+VALID_MS};
+  t.token=await makeToken(t);store.set('credit',Math.round((credit-use)*100)/100);const list=store.get('tickets',[]);list.unshift(t);store.set('tickets',list.slice(0,50));
+  setTimeout(()=>{S.tab='tickets';S.view='ticket';S.ticketId=id;render();window.scrollTo(0,0)},600)}
 
 /* ---------- passenger: tickets and rating ---------- */
 function qrSVG(text){const q=qrcode(0,'M');q.addData(text);q.make();return q.createSvgTag({cellSize:4,margin:2,scalable:true})}
-function viewTickets(){const list=store.get('tickets',[]);
-  return `<div class="stack"><h1>My tickets</h1>${list.length?list.map(t=>`<button class="tk" data-ticket="${t.id}"><span class="bico">${BUS_SVG[t.aircon?'aircon':'ordinary']}</span>
-      <span style="flex:1;min-width:0"><b style="color:#0B1A13;display:block">${esc(t.fromName)} → ${esc(t.toName)}</b><span class="fine">Bus ${t.bus} · ${t.date===today()?'Today':esc(t.date)} · ${peso(t.total)}</span></span>
-      ${t.rated?'<span class="pill gy">Rated</span>':t.date===today()?'<span class="pill">Valid today</span>':'<span class="pill gy">Expired</span>'}</button>`).join('')
-    :`<div class="card"><p class="fine">No tickets yet. Choose a bus on the Buses tab to buy one.</p></div>`}</div>`}
-function viewTicket(){const t=store.get('tickets',[]).find(x=>x.id===S.ticketId);if(!t){S.view='list';return viewTickets()}
-  return `<div class="stack"><button class="back" data-act="tickets">‹ My tickets</button>
-    <div class="card" style="text-align:center"><h2>Bus ${t.bus} · ${t.aircon?'Aircon':'Ordinary'}</h2><p class="fine">${esc(t.fromName)} → ${esc(t.toName)}</p>
-      <div class="qrbox" aria-label="Ticket QR code">${qrSVG(t.token)}</div><div class="code">${shortCode(t.id)}</div></div>
-    <div class="card"><div class="kv"><span>Passenger</span><b>${esc(t.name||'')}${t.name?' · ':''}${TYPE[t.type]}</b></div><div class="kv"><span>Paid</span><b>${peso(t.total)} · GCash</b></div>
-      <div class="kv"><span>Valid</span><b>${t.date===today()?`Today, on Bus ${t.bus} or the next ${t.aircon?'aircon':'ordinary'} bus going your way`:'Expired'}</b></div></div>
-    <p class="fine" style="text-align:center">Show this to the conductor when you board. It works without signal.</p>
-    ${t.rated?`<div class="card"><p class="fine">You rated this ride <span class="stars">${'★'.repeat(t.rated)}</span>. Thank you!</p></div>`:`<button class="btn g" data-act="rate">I've arrived · rate this ride</button>`}</div>`}
+const statusPill=t=>({paid:`<span class="pill">Paid · valid till ${esc(dayTime(t.exp))}</span>`,confirmed:t.rated?'<span class="pill gy">Rated</span>':`<span class="pill">Bus ${esc(t.bus)}</span>`,credited:`<span class="pill gy">Credited ${peso(t.total)}</span>`})[ticketState(t)];
+function viewTickets(){const list=ticketsNow(),credit=store.get('credit',0);
+  return `<div class="stack"><h1>My tickets</h1>${credit>0?`<div class="credit">Credit: <b>${peso(credit)}</b>. It comes off your next trip.</div>`:''}
+    ${list.length?list.map(t=>`<button class="tk" data-ticket="${t.id}"><span class="bico">${BUS_SVG[t.aircon?'aircon':'ordinary']}</span>
+      <span style="flex:1;min-width:0"><b style="color:#0B1A13;display:block">${esc(t.fromName)} → ${esc(t.toName)}</b><span class="fine">${t.aircon?'Aircon':'Ordinary'} · ${peso(t.total)}</span></span>${statusPill(t)}</button>`).join('')
+    :`<div class="card"><p class="fine">No tickets yet. Choose where you're going on the Buses tab and pay for your trip.</p></div>`}</div>`}
+function viewTicket(){const t=ticketsNow().find(x=>x.id===S.ticketId);if(!t){S.view='list';return viewTickets()}
+  const st=ticketState(t),kind=t.aircon?'aircon':'ordinary',way=t.dir==='N'?'to Cebu City':'to '+END;
+  const head=st==='confirmed'
+    ?`<div class="card confirmed" style="text-align:center"><div class="ck"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+       <h2>Ticket confirmed</h2><p class="busno">Bus ${esc(t.bus)} · ${t.aircon?'Aircon':'Ordinary'}</p><p>Enjoy the ride! We'll get you to ${esc(t.toName)}.</p><p class="fine2">Boarded at ${esc(tfmt(t.boardedAt))}</p></div>`
+    :st==='credited'
+    ?`<div class="card" style="text-align:center"><h2>Not used · ${peso(t.total)} credited</h2><p class="fine">This ticket wasn't scanned within 24 hours, so the full amount went to your credit. It comes off your next trip.</p></div>`
+    :`<div class="card" style="text-align:center"><span class="pill">Paid</span><h2 style="margin-top:8px">Your ticket from ${esc(t.fromName)} to ${esc(t.toName)} is paid</h2>
+       <div class="qrbox" aria-label="Ticket QR code">${qrSVG(t.token)}</div><div class="code">${shortCode(t.id)}</div>
+       <p class="fine">Show this QR to the conductor when you board any ${kind} bus going ${way}. Works without signal.</p></div>`;
+  return `<div class="stack"><button class="back" data-act="tickets">‹ My tickets</button>${head}
+    <div class="card"><div class="kv"><span>Trip</span><b>${esc(t.fromName)} → ${esc(t.toName)}</b></div><div class="kv"><span>Bus type</span><b>${t.aircon?'Aircon':'Ordinary'}</b></div>
+      <div class="kv"><span>Passenger</span><b>${esc(t.name||'')}${t.name?' · ':''}${TYPE[t.type]}</b></div>
+      <div class="kv"><span>Paid</span><b>${peso(t.total)}${t.credit?` (${peso(t.credit)} from credit)`:''}</b></div>
+      <div class="kv"><span>${st==='paid'?'Valid until':'Was valid until'}</span><b>${esc(dayTime(t.exp))}</b></div></div>
+    ${st==='confirmed'?(t.rated?`<div class="card"><p class="fine">You rated this ride <span class="stars">${'★'.repeat(t.rated)}</span>. Thank you!</p></div>`:`<button class="btn g" data-act="rate">I've arrived · rate this ride</button>`)
+      :st==='paid'?`<button class="linkbtn" data-act="expire" style="align-self:center">Demo: pretend 24 hours passed without riding</button>`:''}</div>`}
 const TAGS=['On time','Clean bus','Polite crew','Safe driving','Too crowded','Aircon too weak','Rough driving','Late'];
 function viewRate(){const t=store.get('tickets',[]).find(x=>x.id===S.ticketId),r=S.rate;
   return `<div class="stack"><button class="back" data-act="ticketBack">‹ Ticket</button>
-    <div class="card" style="text-align:center"><h1>How was your ride?</h1><p class="fine">Bus ${t.bus} · ${esc(t.fromName)} → ${esc(t.toName)}</p>
+    <div class="card" style="text-align:center"><h1>How was your ride?</h1><p class="fine">Bus ${esc(t.bus)} · ${esc(t.fromName)} → ${esc(t.toName)}</p>
       <div class="rate" style="margin-top:12px">${[1,2,3,4,5].map(n=>`<button data-star="${n}" class="${n<=r.stars?'on':''}" aria-label="${n} star${n>1?'s':''}">★</button>`).join('')}</div></div>
     <div><p class="lbl">What stood out?</p><div class="chips">${TAGS.map(g=>`<button data-tag="${esc(g)}" aria-pressed="${r.tags.includes(g)}">${esc(g)}</button>`).join('')}</div></div>
     <div><p class="lbl">Anything else? (optional)</p><textarea id="rtext" rows="3" maxlength="400">${esc(r.text)}</textarea></div>
@@ -393,15 +401,16 @@ async function checkTicket(tok){
   const bus=condBus(),st=busState(bus),r=await readToken(tok);let sc;
   if(r.error)sc={ok:false,title:'Not valid',msg:r.error};
   else{const t=r.t,used=store.get('used',{});
-    if(t.v!==today())sc={ok:false,title:'Expired',msg:`This ticket was for ${t.v}.`};
+    const tAc=t.c?t.c==='a':true;
+    if(!t.x||Date.now()>t.x)sc={ok:false,title:'Expired',msg:t.x?`This ticket was valid until ${dayTime(t.x)}. Any unused amount went to the passenger's credit.`:'Old ticket format.'};
     else if(used[t.i])sc={ok:false,title:'Used already',msg:`Scanned at ${tfmt(used[t.i].at)} on Bus ${used[t.i].bus}.`};
     else if(t.d!==st.dir&&eta(st,t.fk,t.d)>30)sc={ok:false,title:'Wrong direction',msg:`This ticket is for the trip ${t.d==='N'?'to Cebu City':'to '+END}.`};
-    else if((busType(bus)==='aircon')!==(BUSES.find(b=>b.id===t.b)||bus).aircon)sc={ok:false,title:'Wrong bus type',msg:`This ticket is for an ${BUSES.find(b=>b.id===t.b).aircon?'aircon':'ordinary'} bus.`};
+    else if(!tAc&&bus.aircon)sc={ok:false,title:'Ordinary ticket',msg:`This ticket is for an ordinary bus. Collect the difference of ${peso(fare(true,t.fk,t.tk,t.p).total-fare(false,t.fk,t.tk,t.p).total)} in cash, or let the passenger wait for an ordinary bus.`};
     else{const trip=t.d===st.dir?st.tripId:nextTrip(st); // about to turn back: file under the return trip
       used[t.i]={at:Date.now(),bus:bus.id,trip,amount:t.a,name:t.n,type:t.p,toName:t.tn,toKm:t.tk};store.set('used',used);
       store.set('board.'+trip,store.get('board.'+trip,0)+1);store.set('queue',store.get('queue',0)+1);
       sc={ok:true,who:`${t.n?t.n+' · ':''}${TYPE[t.p]||'Regular'}`,route:`${t.fn} → ${t.tn}`,code:shortCode(t.i),
-        note:t.b!==bus.id?`Bought for Bus ${t.b}: valid on the next bus going this way.`:(t.p!=='regular'?'Check the passenger\'s ID for the discount.':'')}}}
+        note:[tAc&&!bus.aircon?'Aircon ticket on an ordinary bus: OK.':'',t.p!=='regular'?'Check the passenger\'s ID for the discount.':''].filter(Boolean).join(' ')}}}
   S.scan=sc;stopCamera();render();try{navigator.vibrate&&navigator.vibrate(sc.ok?80:[60,60,60])}catch(e){}
 }
 async function startCamera(){
@@ -464,7 +473,7 @@ function viewOperator(){
 function render(){
   const roleBtn=(r,l)=>`<button data-role="${r}" aria-pressed="${S.role===r}">${l}</button>`,sp=speedFactor();let body='';
   if(S.role==='passenger'){
-    if(S.tab==='buses')body=S.view==='bus'?viewBus():S.view==='search'?viewSearch():S.view==='pin'?viewPin():viewHome();
+    if(S.tab==='buses')body=S.view==='pay'?viewPay():S.view==='search'?viewSearch():S.view==='pin'?viewPin():viewHome();
     else body=S.view==='ticket'?viewTicket():S.view==='rate'?viewRate():viewTickets();
   } else if(S.role==='conductor')body=viewConductor();else body=viewOperator();
   destroyMap();document.body.classList.toggle('cond',S.role==='conductor');document.body.classList.toggle('op',S.role==='operator');
@@ -476,7 +485,6 @@ function render(){
     ${S.role==='passenger'?`<nav class="tabs"><button data-tab="buses" aria-pressed="${S.tab==='buses'}"><span class="ti">${BUS_SVG.aircon}</span>Buses</button><button data-tab="tickets" aria-pressed="${S.tab==='tickets'}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4z"/></svg>My tickets</button></nav>`:''}`;
   if(S.role==='passenger'&&S.tab==='buses'&&S.view==='home')homeMap();
   if(S.role==='passenger'&&S.view==='pin')pinMap();
-  if(S.role==='passenger'&&S.view==='bus'){const st=busState(BUSES.find(b=>b.id===S.busId));}
   if(S.role==='operator')mountMap('map',{fitRoute:true,states:()=>BUSES.map(b=>({st:busState(b),nearest:false,faded:false}))});
   if(S.role==='conductor'&&S.camera){const v=document.getElementById('cam');if(v&&stream){v.srcObject=stream;v.play().catch(()=>{})}}
   const q=document.getElementById('q');if(q){q.focus();q.setSelectionRange(q.value.length,q.value.length)}
@@ -488,7 +496,9 @@ function tick(){
   if(S.role==='conductor'){const changed=checkAlerts();const busy=S.camera||document.querySelector('.sheet')||(document.activeElement&&['INPUT','SELECT'].includes(document.activeElement.tagName))||document.querySelector('details[open]');
     if(!busy&&(changed||S.ctab==='drops'||Date.now()-lastFull>4000)){lastFull=Date.now();render()}return}
   if(S.role==='passenger'&&S.tab==='buses'&&S.view==='home'){updateMap(false);if(Date.now()-lastFull>3000){lastFull=Date.now();const l=document.getElementById('busList');if(l)l.innerHTML=busRows()}return}
-  if(S.role==='passenger'&&S.view==='bus'){const st=busState(BUSES.find(b=>b.id===S.busId)),m=eta(st,S.pick.km,tripDir()||bestDir(st,S.pick.km)),e=document.getElementById('busEta');if(e)e.textContent=m==null?'Passed':mins(m);return}
+  // the passenger's screen flips to "Ticket confirmed" as soon as the conductor scans (same phone in this demo; over the network in the pilot)
+  if(S.role==='passenger'&&S.tab==='tickets'){const before=JSON.stringify(store.get('tickets',[]).map(ticketState));const after=JSON.stringify(ticketsNow().map(ticketState));
+    if(before!==after){render();const t=ticketsNow().find(x=>x.id===S.ticketId);if(t&&ticketState(t)==='confirmed'){toast(`Ticket confirmed · Bus ${t.bus}. Enjoy the ride!`);try{navigator.vibrate&&navigator.vibrate(120)}catch(e){}}}return}
   if(S.role==='operator'){updateMap(false)}
 }
 
@@ -499,10 +509,9 @@ app.addEventListener('click',async e=>{
   if(d.role){stopCamera();S.role=d.role;store.set('role',d.role);S.scan=null;S.view=d.role==='passenger'?'home':S.view;return render()}
   if(d.tab){S.tab=d.tab;S.view=d.tab==='buses'?'home':'list';return render()}
   if(d.btype){S.type=d.btype;store.set('type',S.type);return render()}
-  if(d.open){S.busId=d.open;S.view='bus';render();window.scrollTo(0,0);return}
   if(d.place){const p=PLACES.find(x=>x.name===d.place);return chosePlace(p.kind==='town'||p.kind==='terminal'?p.name:`${p.name}${p.name.includes(p.area)?'':', '+p.area}`,p.km)}
   if(d.ptype){S.ptype=d.ptype;return render()}
-  if(d.ticket){S.ticketId=d.ticket;S.view='ticket';return render()}
+  if(d.ticket){S.ticketId=d.ticket;S.tab='tickets';S.view='ticket';render();window.scrollTo(0,0);return}
   if(d.star){S.rate.stars=+d.star;return render()}
   if(d.tag){S.rate.text=(document.getElementById('rtext')||{}).value??S.rate.text;const i=S.rate.tags.indexOf(d.tag);i<0?S.rate.tags.push(d.tag):S.rate.tags.splice(i,1);return render()}
   if(d.ctab){S.ctab=d.ctab;return render()}
@@ -520,10 +529,12 @@ app.addEventListener('click',async e=>{
     case 'recenter':return updateMap(true);
     case 'tickets':S.view='list';return render();
     case 'ticketBack':S.view='ticket';return render();
-    case 'pay':return paySheet();
+    case 'toPay':S.ptype='regular';S.view='pay';render();window.scrollTo(0,0);return;
+    case 'confirmPay':return confirmPay(t);
+    case 'expire':{const list=store.get('tickets',[]),tk=list.find(x=>x.id===S.ticketId);if(tk){tk.exp=Date.now()-1;store.set('tickets',list)}render();const k=ticketsNow().find(x=>x.id===S.ticketId);return toast(k&&k.credited?`${peso(k.total)} added to your credit`:'Done')}
     case 'rate':S.rate={stars:0,tags:[],text:''};S.view='rate';return render();
     case 'sendRate':{const list=store.get('tickets',[]),tk=list.find(x=>x.id===S.ticketId);tk.rated=S.rate.stars;store.set('tickets',list);
-      const rs=store.get('ratings',[]);rs.unshift({bus:tk.bus,stars:S.rate.stars,tags:S.rate.tags,text:(document.getElementById('rtext')||{}).value||'',at:Date.now()});store.set('ratings',rs.slice(0,200));
+      const rs=store.get('ratings',[]);rs.unshift({bus:tk.bus||'',stars:S.rate.stars,tags:S.rate.tags,text:(document.getElementById('rtext')||{}).value||'',at:Date.now()});store.set('ratings',rs.slice(0,200));
       S.view='ticket';render();return toast('Thanks for your feedback!')}
     case 'scan':S.scan=null;return startCamera();
     case 'stopScan':stopCamera();return render();

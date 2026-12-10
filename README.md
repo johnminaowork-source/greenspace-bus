@@ -6,9 +6,12 @@ Demo route: Cebu South Bus Terminal – Bato via Oslob and Santander, along Nata
 Open `index.html` through any web server (tickets use the browser's crypto, which needs `https` or `localhost`).
 Three views, switched at the top: **Passenger**, **Conductor** and **Operator**.
 
-**Passenger:** search or pin your pick-up (or use your location), choose where you're going (empty until you choose;
-Cebu City is suggested first), Aircon / Ordinary tabs, a street map at town level with the green route and yellow buses
-moving along it, the nearest bus highlighted, the exact fare by distance, a QR ticket, and a rating after the ride.
+**Passenger:** search or pin your pick-up (or use your location) and choose where you're going. Only then do buses
+appear: the ones heading your way, on a street map and in a list, with Aircon / Ordinary tabs. No bus numbers are shown.
+**Pay for this trip** opens a payment page (passenger type, exact fare by distance, credit). You get a QR ticket for the
+trip ("Your ticket from Oslob to Cebu City is paid"), valid on any bus of that type going your way for 24 hours. When
+the conductor scans it, the ticket shows **Ticket confirmed · Bus 2415 · Enjoy the ride!** Not used within 24 hours? The
+full amount becomes credit and comes off the next trip. Rate the ride after you arrive.
 
 **Conductor:** scan tickets (checked on the phone, no internet), **Drop-offs** with an alert about 15 minutes before each
 stop (10, 15 or 20) and again about 2 minutes or 1 km before, and the on-board count (+1 cash with an optional stop,
@@ -18,9 +21,12 @@ the phone locked and without internet.
 **Operator:** live map of the fleet, passengers on board, app tickets, cash recorded and feedback.
 
 What is simulated in the demo:
-- **Buses** move from the clock, so every phone shows the same buses. **Speed up ×10** speeds them up on that phone.
+- **Buses** move from the clock, so every phone shows the same buses. The demo runs 10× faster by default; **Real time** switches to real speed.
 - **Weak signal** between Alcoy and Boljoon: the app shows where a bus was last seen and estimates where it is now.
 - **Payments** (no money is charged) and **sample fares**. The pilot uses the operator's fare matrix.
+- **Ticket confirmation and credit** live on the phone in this demo, so the passenger's screen updates when the ticket is
+  scanned on the same phone. In the pilot, the server sends the confirmation to the passenger's phone and keeps the credit.
+  The ticket page has a demo-only button to skip 24 hours.
 - **Place positions** for searching are approximate. The official app uses a full address search.
 - **Ticket signing** uses a key in the page. In the real system, the server signs tickets and conductors' phones only verify them.
 
