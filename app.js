@@ -69,8 +69,9 @@ const SPEED=0.8;                                  // km per minute, average with
 const RUN=LEN/SPEED, DWELL=15, CYCLE=2*(RUN+DWELL), N_BUS=24;
 const WEAK=[townKm('Alcoy')+1.5,townKm('Boljoon')-1.5];   // weak signal over the hills between Alcoy and Boljoon
 const BUSES=Array.from({length:N_BUS},(_,i)=>({id:String(2401+i),aircon:i%3!==2,cap:i%3!==2?49:55,offset:i*(CYCLE/N_BUS)}));
-const speedFactor=()=>store.get('speed',1);
-function now(){const f=speedFactor();if(f===1)return Date.now();const b=store.get('speedBase',null)||{real:Date.now(),sim:Date.now()};return b.sim+(Date.now()-b.real)*f}
+const speedFactor=()=>store.get('demoSpeed',10);   // demo runs 10× faster by default so buses visibly move
+// Fast time is counted from today's midnight, so every phone shows the same buses in the same places.
+function now(){const f=speedFactor(),r=Date.now();if(f===1)return r;const d=new Date(r);d.setHours(0,0,0,0);const m=d.getTime();return m+(r-m)*f}
 function hash(s){let h=2166136261;for(const c of s){h^=c.charCodeAt(0);h=Math.imul(h,16777619)}return ((h>>>0)%1000)/1000}
 const ease=p=>p;   // steady average speed, so arrival times match positions exactly
 function busState(bus,t=now()){
@@ -157,12 +158,15 @@ function updateMap(fit){
   sts.forEach(({st,nearest,faded,label})=>{const p=at(st.km),k=st.bus.id,ic=busIcon(st,{nearest,faded,label});
     if(!MAP.markers[k]){MAP.markers[k]=L.marker([p.lat,p.lng],{icon:ic,zIndexOffset:nearest?1000:0,keyboard:false}).addTo(MAP.map);
       MAP.markers[k].on('click',()=>{if(S.role==='passenger'){S.busId=k;S.view='bus';render()}})}
-    else {MAP.markers[k].setLatLng([p.lat,p.lng]);MAP.markers[k].setIcon(ic);MAP.markers[k].setZIndexOffset(nearest?1000:0)}});
+    else {const mk=MAP.markers[k];mk.setLatLng([p.lat,p.lng]);const key=`${nearest}|${faded}|${label}|${st.estimated}`;
+      if(mk._gsKey!==key){mk.setIcon(ic);mk.setZIndexOffset(nearest?1000:0)}}
+    MAP.markers[k]._gsKey=`${nearest}|${faded}|${label}|${st.estimated}`;MAP.markers[k]._gsBus=st.bus});
   if(fit){const pts=[];if(o.pick){const p=pointOnly(o.pick.km);pts.push([p.lat,p.lng])}
     const n=sts.find(x=>x.nearest);if(n){const p=at(n.st.km);pts.push([p.lat,p.lng])}
-    if(o.fitRoute)MAP.map.fitBounds(R.map(p=>[p.lat,p.lng]),{padding:[16,16]});
-    else if(pts.length>1){MAP.map.fitBounds(pts,{padding:[48,48],maxZoom:15});if(MAP.map.getZoom()<12)MAP.map.setView(pts[0],12)}
-    else if(pts.length)MAP.map.setView(pts[0],14)}
+    if(o.pick){const pk=o.pick.km;sts.filter(x=>!x.nearest&&Math.abs(x.st.km-pk)<=20).sort((a,b)=>Math.abs(a.st.km-pk)-Math.abs(b.st.km-pk)).slice(0,3).forEach(x=>{const p=at(x.st.km);pts.push([p.lat,p.lng])})}  // show a few buses moving nearby
+    if(o.fitRoute)MAP.map.fitBounds(R.map(p=>[p.lat,p.lng]),{padding:[16,16],animate:false});
+    else if(pts.length>1){MAP.map.fitBounds(pts,{padding:[48,48],maxZoom:13,animate:false});if(MAP.map.getZoom()<12)MAP.map.setView(pts[0],12,{animate:false})}
+    else if(pts.length)MAP.map.setView(pts[0],13,{animate:false})}
 }
 
 /* ---------- passenger: home ---------- */
@@ -447,7 +451,7 @@ function render(){
     <p>${S.role==='passenger'?'What a rider sees on their phone':S.role==='conductor'?'What the conductor sees on the bus':''}</p>`;
   app.innerHTML=`<header class="top">${LOGO()}<span class="wm">Green<b>space</b> ${S.role==='conductor'?'Conductor':'Bus'}</span>
     <div class="roles" role="group" aria-label="Demo views">${roleBtn('passenger','Passenger')}${roleBtn('conductor','Conductor')}${roleBtn('operator','Operator')}</div></header>
-    <main class="${S.role==='operator'?'wide':''}"><div class="demo"><span>Demo: simulated buses and payments.</span><button data-act="speed">${sp===1?'Speed up ×10':'Normal speed'}</button></div>${body}</main>
+    <main class="${S.role==='operator'?'wide':''}"><div class="demo"><span>${sp===1?'Demo: simulated buses, real-time speed.':'Demo: simulated buses, running 10× faster.'}</span><button data-act="speed">${sp===1?'Speed up ×10':'Real time'}</button></div>${body}</main>
     ${S.role==='passenger'?`<nav class="tabs"><button data-tab="buses" aria-pressed="${S.tab==='buses'}"><span class="ti">${BUS_SVG.aircon}</span>Buses</button><button data-tab="tickets" aria-pressed="${S.tab==='tickets'}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4z"/></svg>My tickets</button></nav>`:''}`;
   if(S.role==='passenger'&&S.tab==='buses'&&S.view==='home')homeMap();
   if(S.role==='passenger'&&S.view==='pin')pinMap();
@@ -508,7 +512,7 @@ app.addEventListener('click',async e=>{
     case 'off':{const st=busState(condBus());if(st.onboard<=0)return toast('No one on board.');store.set('adj.'+st.tripId,store.get('adj.'+st.tripId,0)-1);store.set('queue',store.get('queue',0)+1);return render()}
     case 'dismiss':S.alert=null;return render();
     case 'allowAlerts':{beep();try{if('Notification' in window&&Notification.permission!=='granted')await Notification.requestPermission()}catch(e){}return render()}
-    case 'speed':{const f=speedFactor()===1?10:1;store.set('speedBase',{real:Date.now(),sim:now()});store.set('speed',f);return render()}
+    case 'speed':{store.set('demoSpeed',speedFactor()===1?10:1);return render()}
   }
 });
 app.addEventListener('input',e=>{if(e.target.id==='q'){S.q=e.target.value;const pos=e.target.selectionStart;render();const q=document.getElementById('q');if(q)q.setSelectionRange(pos,pos)}if(e.target.id==='rtext')S.rate.text=e.target.value});
@@ -516,6 +520,12 @@ app.addEventListener('change',e=>{if(e.target.id==='condBus'){S.condBus=e.target
 window.addEventListener('online',()=>render());window.addEventListener('offline',()=>render());
 
 render();setInterval(tick,1000);
+// Glide the buses between ticks (about 30 times a second) so they move smoothly.
+let lastGlide=0;
+function glide(ts){requestAnimationFrame(glide);if(!MAP||document.hidden||ts-lastGlide<33)return;lastGlide=ts;const t=now();
+  for(const k in MAP.markers){const mk=MAP.markers[k],b=mk._gsBus;if(!b)continue;const st=busState(b,t),p=at(st.km);mk.setLatLng([p.lat,p.lng]);
+    const r=mk.getElement()&&mk.getElement().querySelector('.rot');if(r){const rot=(st.dir==='N'?p.brg+180:p.brg)%360;r.style.transform=r.style.transform.replace(/rotate\([^)]*\)/,`rotate(${rot}deg)`)}}}
+requestAnimationFrame(glide);
 if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 window.__gsbus={busState,eta,BUSES,PLACES,TOWNS,LEN,fare,readToken,snap,S,render,dropoffs,checkAlerts};
 })();
