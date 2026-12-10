@@ -1,18 +1,33 @@
 # Greenspace Bus (demo)
 
 See incoming buses, pay the fare in the app, and board with a QR ticket the conductor scans.
-Demo route: Cebu South Bus Terminal – Carcar.
+Demo route: Cebu South Bus Terminal – Oslob, along Natalio Bacalso Avenue (about 115 km).
 
 Open `index.html` through any web server (tickets use the browser's crypto, which needs `https` or `localhost`).
 Three views, switched at the top: **Passenger**, **Conductor** and **Operator**.
 
+**Passenger:** search or pin your pick-up (or use your location), choose where you're going (empty until you choose;
+Cebu City is suggested first), Aircon / Ordinary tabs, a street map at town level with the green route and yellow buses
+moving along it, the nearest bus highlighted, the exact fare by distance, a QR ticket, and a rating after the ride.
+
+**Conductor:** scan tickets (checked on the phone, no internet), **Drop-offs** with an alert about 15 minutes before each
+stop (10, 15 or 20) and again about 2 minutes or 1 km before, and the on-board count (+1 cash with an optional stop,
+−1 got off). In this web demo, alerts work while the Conductor screen is open; the official Android app also alerts with
+the phone locked and without internet.
+
+**Operator:** live map of the fleet, passengers on board, app tickets, cash recorded and feedback.
+
 What is simulated in the demo:
 - **Buses** move from the clock, so every phone shows the same buses. **Speed up ×10** speeds them up on that phone.
-- **Weak signal** between Naga and San Fernando: the app shows where a bus was last seen and estimates where it is now.
+- **Weak signal** between Alcoy and Boljoon: the app shows where a bus was last seen and estimates where it is now.
 - **Payments** (no money is charged) and **sample fares**. The pilot uses the operator's fare matrix.
+- **Place positions** for searching are approximate. The official app uses a full address search.
 - **Ticket signing** uses a key in the page. In the real system, the server signs tickets and conductors' phones only verify them.
+
+The route (`route.js`) was traced from OpenStreetMap road data (via OSRM) and simplified to within about 6 m.
+The street map uses OpenStreetMap tiles, free for a demo with credit; the official app should use a paid map service.
 
 Offline: the app is cached on the phone (sw.js). Tickets are signed QR codes, so the conductor's phone checks them
 with no internet and remembers used tickets.
 
-Third-party code in `vendor/`: qrcode-generator (MIT), jsQR (Apache-2.0).
+Third-party code in `vendor/`: Leaflet (BSD-2-Clause), qrcode-generator (MIT), jsQR (Apache-2.0).

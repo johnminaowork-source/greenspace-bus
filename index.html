@@ -5,13 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0E9F5B">
 <title>Greenspace Bus</title>
-<meta name="description" content="See incoming buses, pay your fare and board with a QR ticket. Demo on the Cebu South Bus Terminal route.">
+<meta name="description" content="See incoming buses, pay your fare and board with a QR ticket. Demo on the Cebu South Bus Terminal – Oslob route.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap">
+<link rel="stylesheet" href="vendor/leaflet.css">
 <style>
 /* Greenspace Bus demo: passenger app, conductor scanner and operator dashboard in one page.
    Buses are simulated from the clock, so every phone shows the same buses; tickets are signed QR codes
@@ -126,12 +127,68 @@ tr:last-child td{border-bottom:0}.n{text-align:right!important}
 .chips{display:flex;flex-wrap:wrap;gap:6px}.chips button{border:1px solid var(--line);background:var(--s);border-radius:99px;padding:6px 11px;font-size:13px}
 .chips button[aria-pressed="true"]{background:var(--soft);border-color:#CFEBDD;color:var(--deep);font-weight:600}
 .toast{position:fixed;left:50%;bottom:86px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;z-index:50;box-shadow:0 10px 26px -10px rgba(0,0,0,.5)}
+
+/* v2: fields, map, buses from above, search, conductor tabs */
+.fld{background:var(--s);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);overflow:hidden}
+.fr{display:flex;align-items:center;gap:10px;padding:11px 12px;width:100%;border:0;background:none;text-align:left}
+.fr+.fr{border-top:1px solid var(--line2)}.fr:hover:not(.static){background:#FAFCFB}
+.dot{width:11px;height:11px;border-radius:50%;flex:none}.ft{flex:1;min-width:0}.ft small{display:block;color:var(--mut);font-size:12px}
+.ft b{display:block;color:var(--ink);font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ft b.empty{color:#93A39B;font-weight:500}
+.ic{width:34px;height:34px;border-radius:10px;background:var(--s2);display:grid;place-items:center;flex:none}
+.mapcard{position:relative;border-radius:20px;overflow:hidden;border:1px solid var(--line);box-shadow:var(--shadow);background:#EEF0EC}
+.map{height:min(52vh,380px);width:100%}.map.tall{height:min(58vh,460px)}.map.op{height:420px;border-radius:14px;border:1px solid var(--line)}
+.recenter{position:absolute;right:10px;bottom:22px;z-index:500;width:40px;height:40px;border-radius:12px;border:1px solid var(--line);background:#fff;font-size:18px;color:var(--deep);box-shadow:var(--shadow)}
+.tabs2 button[aria-selected="true"]{border-color:var(--br);background:var(--soft);color:var(--deep)}
+.bico{width:30px;height:46px;flex:none;display:grid;place-items:center}.bico svg{width:20px;height:44px}.bico.lg svg{width:24px;height:54px}
+.bus.near{border:2px solid var(--br);background:#F6FCF8}
+.bus .t .ntag,.ntag{display:inline-block;background:var(--br);color:#fff;font-size:11px;font-weight:700;border-radius:99px;padding:1px 8px;margin-left:4px;vertical-align:1px}
+.list{background:var(--s);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+.sg{display:flex;gap:12px;align-items:center;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line2);background:none;padding:12px 14px}.sg:last-child{border-bottom:0}.sg:hover{background:#FAFCFB}
+.sg b{display:block;color:var(--ink);font-size:14.5px}.sg small{color:var(--mut);font-size:12.5px}
+.sgi{width:34px;height:34px;border-radius:11px;background:var(--s2);display:grid;place-items:center;flex:none;font-size:16px}.sgi.gn{background:var(--soft);color:var(--deep);font-weight:700}
+.hd{margin:0;padding:10px 14px 2px;font-size:12px;font-weight:600;color:var(--mut)}
+input[type=search]{width:100%;border:1.5px solid var(--br);background:var(--s);border-radius:14px;padding:12px 14px;font-size:16px}
+.pin{position:absolute;left:50%;top:50%;transform:translate(-50%,-100%);z-index:500;pointer-events:none;filter:drop-shadow(0 4px 4px rgba(0,0,0,.25))}
+.mylock{position:absolute;left:10px;bottom:22px;z-index:500;border:1px solid var(--line);background:#fff;border-radius:99px;padding:8px 12px;font-weight:600;font-size:13px;color:var(--deep);box-shadow:var(--shadow)}
+.bm-wrap{background:none;border:0}
+.bm{position:relative;width:60px;height:60px;display:grid;place-items:center}
+.bm .rot{transition:transform .8s linear;transform-origin:50% 50%;display:grid;place-items:center}
+.bm .rot svg{width:20px;height:52px;filter:drop-shadow(0 2px 2px rgba(0,0,0,.25))}
+.bm.faded{opacity:.8}.bm.faded .rot svg{width:17px;height:44px}
+.bm.est .rot{opacity:.6}
+.bm .ring{position:absolute;inset:4px;border-radius:50%;background:rgba(14,159,91,.18);border:2px solid rgba(14,159,91,.7);animation:pulse 2s ease-out infinite}
+.bm .tag{position:absolute;bottom:58px;left:50%;transform:translateX(-50%);white-space:nowrap;background:var(--br);color:#fff;font:700 12px var(--fb);border-radius:99px;padding:4px 10px;box-shadow:0 4px 10px -4px rgba(7,122,68,.6)}
+.bm .tag::after{content:"";position:absolute;left:50%;top:100%;transform:translateX(-50%);border:5px solid transparent;border-top-color:var(--br)}
+@keyframes pulse{0%{transform:scale(.7);opacity:1}100%{transform:scale(1.25);opacity:0}}
+@media(prefers-reduced-motion:reduce){.bm .ring{animation:none}.bm .rot{transition:none}}
+.you{width:30px;height:30px;border-radius:50%;background:rgba(11,26,19,.15);display:grid;place-items:center}.you span{width:14px;height:14px;border-radius:50%;background:#0B1A13;border:3px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.tip-you{background:#0B1A13;color:#fff;border:0;font-weight:700;font-size:12px;border-radius:8px;padding:3px 8px;box-shadow:none}.tip-you::before{border-left-color:#0B1A13!important}
+.leaflet-container{font-family:var(--fb)}
+.ctabs{display:flex;background:#13241B;border-radius:14px;padding:4px;gap:4px}.ctabs button{flex:1;border:0;background:none;color:#93AA9E;font-weight:600;border-radius:10px;padding:9px 6px;font-size:14px}
+.ctabs button[aria-selected="true"]{background:var(--br);color:#fff}
+.dh{margin:4px 2px 0;font-size:12px;font-weight:600;color:#93AA9E}
+.pax{display:flex;gap:10px;align-items:center;background:#13241B;border:1px solid #1F3A2C;border-radius:16px;padding:10px 12px;color:#fff}
+.pax b{display:block;font-size:14.5px;color:#fff}.pax small{color:#93AA9E;font-size:12.5px}
+.pax .av{width:38px;height:38px;border-radius:12px;background:var(--br);display:grid;place-items:center;font:800 13px var(--fd);flex:none}
+.pax .km{margin-left:auto;text-align:right;flex:none}.pax .km b{font:800 18px var(--fd);color:var(--mint)}.pax .km small{display:block}
+.pax .x{border:1px solid #2B4A3A;background:none;color:#93AA9E;border-radius:10px;width:34px;height:34px;flex:none}
+.pax.soon{border-color:#E9B44C;background:#2A2410}.pax.soon .av{background:#E9B44C;color:#2A2410}.pax.soon .km b{color:#F5C866}
+.alert{display:flex;gap:10px;align-items:flex-start;background:#FFF9E5;border:1px solid #F5D77A;border-radius:16px;padding:12px 14px;color:#3A2A08;font-size:14px}
+.alert b{font-size:15px}.alert button{margin-left:auto;border:0;background:none;font-size:16px;color:#7A5A12}
+.dkin{background:#0B1A13!important;border-color:#2B4A3A!important;color:#fff}
+.btn.dkg{background:#13241B;border:1px solid #2B4A3A;color:#fff}
+.seg.sm button{padding:6px 10px;font-size:12.5px;background:#13241B;border-color:#2B4A3A;color:#D8E6DE}.seg.sm button[aria-pressed="true"]{background:var(--br);border-color:var(--br);color:#fff}
+.sheet.dk .panel{background:#0B1A13;color:#fff}.sheet.dk h2{color:#fff}.sheet.dk .lbl{color:#D8E6DE}.sheet.dk select{background:#13241B;border-color:#2B4A3A;color:#fff}
+.cnt{grid-template-columns:1fr 1fr}
+.tabs .ti svg{width:14px;height:24px}
 @media(max-width:900px){.tiles{grid-template-columns:1fr 1fr}.grid2{grid-template-columns:1fr}}
 @media(max-width:420px){.roles button{padding:6px 7px;font-size:12px}.wm span{display:none}}
 </style>
 </head>
 <body>
 <div id="app"></div>
+<script src="vendor/leaflet.js"></script>
+<script src="route.js"></script>
 <script src="vendor/qrcode.js"></script>
 <script src="vendor/jsQR.js"></script>
 <script src="app.js"></script>
