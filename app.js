@@ -15,7 +15,7 @@ const LOGO=(n=26)=>`<svg width="${n}" height="${n}" viewBox="0 0 36 36" aria-hid
 const peso=n=>'₱'+Number(n).toLocaleString('en-PH',{minimumFractionDigits:2,maximumFractionDigits:2});
 const tfmt=ms=>new Date(ms).toLocaleTimeString('en-PH',{hour:'numeric',minute:'2-digit'});
 const mins=m=>m<1?'Now':m<60?`${Math.round(m)} min`:`${Math.floor(m/60)} h ${String(Math.round(m%60)).padStart(2,'0')}`;
-const store={get(k,d){try{const v=localStorage.getItem('gsbus.'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('gsbus.'+k,JSON.stringify(v))}catch(e){}}};
+const store={get(k,d){try{const v=localStorage.getItem('gsbus.'+k);return v==null?d:(JSON.parse(v)??d)}catch(e){return d}},set(k,v){try{localStorage.setItem('gsbus.'+k,JSON.stringify(v))}catch(e){}}};
 
 /* ---------- bus drawings (seen from above, nose up) ---------- */
 const BUS_SVG={
@@ -72,7 +72,7 @@ const BUSES=Array.from({length:N_BUS},(_,i)=>({id:String(2401+i),aircon:i%3!==2,
 const speedFactor=()=>store.get('speed',1);
 function now(){const f=speedFactor();if(f===1)return Date.now();const b=store.get('speedBase',null)||{real:Date.now(),sim:Date.now()};return b.sim+(Date.now()-b.real)*f}
 function hash(s){let h=2166136261;for(const c of s){h^=c.charCodeAt(0);h=Math.imul(h,16777619)}return ((h>>>0)%1000)/1000}
-const ease=p=>p+0.02*Math.sin(p*Math.PI*8);
+const ease=p=>p;   // steady average speed, so arrival times match positions exactly
 function busState(bus,t=now()){
   const total=t/60000+bus.offset,m=((total%CYCLE)+CYCLE)%CYCLE,trip=Math.floor(total/CYCLE);
   let dir,km,status='moving',left=0;
@@ -80,10 +80,10 @@ function busState(bus,t=now()){
   else if(m<RUN+DWELL){dir='N';km=LEN;status='terminal';left=RUN+DWELL-m}
   else if(m<2*RUN+DWELL){dir='N';km=LEN*(1-ease((m-RUN-DWELL)/RUN))}
   else {dir='S';km=0;status='terminal';left=CYCLE-m}
-  const tripId=`${bus.id}-${trip}-${dir}`;
+  const leg=m>=2*RUN+DWELL?trip+1:trip,tripId=`${bus.id}-${leg}-${dir}`;  // waiting at Cebu counts as the next trip south
   let rep=km,lastSeen=0,estimated=false;
   if(status==='moving'&&km>WEAK[0]&&km<WEAK[1]){estimated=true;const edge=dir==='S'?WEAK[0]:WEAK[1];rep=edge;lastSeen=Math.abs(km-edge)/SPEED}
-  return {bus,dir,km,status,left,tripId,estimated,reportedKm:rep,lastSeenMin:lastSeen,...occupancy(bus,tripId,dir,km,status)};
+  return {bus,dir,km,status,left,tripId,leg,phase:m,estimated,reportedKm:rep,lastSeenMin:lastSeen,...occupancy(bus,tripId,dir,km,status)};
 }
 function occupancy(bus,tripId,dir,km,status){
   const seed=hash(tripId),p=dir==='N'?(LEN-km)/LEN:km/LEN;
@@ -93,7 +93,10 @@ function occupancy(bus,tripId,dir,km,status){
   return {onboard:on,free,level:free>=15?'plenty':free>=1?'few':'full'};
 }
 const LEVEL={plenty:['Plenty of seats',''],few:['Few seats','am'],full:['Standing only','rd']};
-function eta(st,km,dir){if(st.dir!==dir)return null;const d=dir==='N'?st.km-km:km-st.km;if(d<-0.05)return null;return (st.status==='terminal'?st.left:0)+Math.max(0,d)/SPEED}
+// minutes until this bus next passes a point going in dir, including turning back at Oslob or the terminal
+function eta(st,km,dir){const target=dir==='S'?(km/LEN)*RUN:RUN+DWELL+(1-km/LEN)*RUN;let d=((target-st.phase)%CYCLE+CYCLE)%CYCLE;if(d>CYCLE-0.5)d=0;return d}
+const bestDir=(st,km)=>eta(st,km,'N')<=eta(st,km,'S')?'N':'S';
+const otherEnd=st=>st.dir==='S'?'Oslob':'Cebu City';
 const dirName=d=>d==='N'?'To Cebu City':'To Oslob';
 function fromName(st){return st.dir==='N'?'Oslob':'Cebu City'}
 
@@ -165,8 +168,8 @@ function updateMap(fit){
 /* ---------- passenger: home ---------- */
 const tripDir=()=>S.dest?(S.dest.km<S.pick.km?'N':'S'):null;
 function upcoming(){const t=now(),dir=tripDir();
-  return BUSES.filter(b=>busType(b)===S.type).map(b=>busState(b,t)).map(st=>{const m=dir?eta(st,S.pick.km,dir):Math.min(...['N','S'].map(d=>eta(st,S.pick.km,d)??Infinity));return {st,m:isFinite(m)?m:null}})
-    .filter(x=>x.m!=null&&x.m<=150).sort((a,b)=>a.m-b.m)}
+  return BUSES.filter(b=>busType(b)===S.type).map(b=>busState(b,t)).map(st=>{const d=dir||bestDir(st,S.pick.km);return {st,m:eta(st,S.pick.km,d),dir:d}})
+    .filter(x=>x.m<=150).sort((a,b)=>a.m-b.m)}
 function viewHome(){
   return `<div class="stack">
     <div class="fld">
@@ -180,10 +183,11 @@ function viewHome(){
   </div>`}
 function busRows(){const ups=upcoming();const dir=tripDir();
   if(!ups.length)return `<div class="card"><p class="fine">No ${S.type} buses heading to your pick-up in the next 2½ hours.</p></div>`;
-  return ups.slice(0,6).map(({st,m},i)=>{const [lv,cl]=LEVEL[st.level];
-    const where=st.status==='terminal'?`At ${st.dir==='N'?'Oslob':'the terminal'}, leaves in ${Math.ceil(st.left)} min`:st.estimated?`<span class="est">Last seen ${Math.round(st.lastSeenMin)} min ago ${esc(nearText(st.reportedKm))} · estimated</span>`:`Now ${esc(nearText(st.km))}`;
+  return ups.slice(0,6).map(({st,m,dir:d},i)=>{const [lv,cl]=LEVEL[st.level];
+    let where=st.status==='terminal'?`At ${st.dir==='N'?'Oslob':'the terminal'}, leaves in ${Math.ceil(st.left)} min`:st.estimated?`<span class="est">Last seen ${Math.round(st.lastSeenMin)} min ago ${esc(nearText(st.reportedKm))} · estimated</span>`:`Now ${esc(nearText(st.km))}`;
+    if(st.status!=='terminal'&&st.dir!==d)where+=` · going to ${otherEnd(st)} first, then back`;
     return `<button class="bus ${i===0?'near':''}" data-open="${st.bus.id}"><span class="bico">${BUS_SVG[busType(st.bus)]}</span>
-      <span class="t"><b>Bus ${st.bus.id} · ${st.bus.aircon?'Aircon':'Ordinary'}${i===0?' <span class="ntag">Nearest</span>':''}</b><span>${dir?'':esc(dirName(st.dir))+' · '}${where}</span><br><span class="pill ${cl}" style="margin-top:4px">${lv}</span></span>
+      <span class="t"><b>Bus ${st.bus.id} · ${st.bus.aircon?'Aircon':'Ordinary'}${i===0?' <span class="ntag">Nearest</span>':''}</b><span>${dir?'':esc(dirName(d))+' · '}${where}</span><br><span class="pill ${cl}" style="margin-top:4px">${lv}</span></span>
       <span class="eta"><b>${mins(m)}</b><span>${st.estimated?'about · ':''}to you</span></span></button>`}).join('')}
 function homeMap(){
   mountMap('map',{pick:S.pick,dest:S.dest,states:()=>{const ups=upcoming();return ups.slice(0,8).map((u,i)=>({st:u.st,nearest:i===0,faded:i>0,label:mins(u.m)}))}});
@@ -246,14 +250,15 @@ function useGps(onPin){
 
 /* ---------- passenger: bus, fare, pay ---------- */
 function viewBus(){
-  const bus=BUSES.find(b=>b.id===S.busId),st=busState(bus),dir=tripDir()||st.dir,m=eta(st,S.pick.km,dir);
-  const [lv,cl]=LEVEL[st.level];const wrongDir=S.dest&&st.dir!==tripDir();
+  const bus=BUSES.find(b=>b.id===S.busId),st=busState(bus),dir=tripDir()||bestDir(st,S.pick.km),m=eta(st,S.pick.km,dir);
+  const [lv,cl]=LEVEL[st.level];const wrongDir=false;
   const f=S.dest?fare(bus.aircon,S.pick.km,S.dest.km,S.ptype):null;
   return `<div class="stack">
     <button class="back" data-act="home">‹ All buses</button>
     <div class="row"><span class="bico lg">${BUS_SVG[busType(bus)]}</span><div><h1>Bus ${bus.id} · ${bus.aircon?'Aircon':'Ordinary'}</h1><p class="fine">${esc(dirName(st.dir))} · from ${esc(fromName(st))}</p></div></div>
     <div class="card row" style="justify-content:space-between"><div><p class="fine">Arrives at your pick-up</p><div class="big" id="busEta">${m==null?'Passed':mins(m)}</div>
-      ${st.estimated?`<p class="est">Weak signal: last seen ${Math.round(st.lastSeenMin)} min ago, time estimated</p>`:''}</div>
+      ${st.estimated?`<p class="est">Weak signal: last seen ${Math.round(st.lastSeenMin)} min ago, time estimated</p>`:''}
+      ${st.status!=='terminal'&&st.dir!==dir?`<p class="fine">Going to ${otherEnd(st)} first, then back ${dir==='N'?'toward Cebu City':'toward Oslob'}.</p>`:''}</div>
       <div style="text-align:right"><span class="pill ${cl}">${lv}</span><p class="fine" style="margin-top:4px">${st.onboard} on board · ${bus.cap} seats</p></div></div>
     <div class="fld"><div class="fr static"><span class="dot" style="background:#0B1A13"></span><span class="ft"><small>Pick-up</small><b>${esc(S.pick.name)}</b></span></div>
       <button class="fr" data-act="searchDest"><span class="dot" style="background:#0E9F5B"></span><span class="ft"><small>Drop-off</small>${S.dest?`<b>${esc(S.dest.name)}</b>`:'<b class="empty">Where are you going?</b>'}</span><span class="ic">🔍</span></button></div>
@@ -320,9 +325,13 @@ function dropoffs(st){ // passengers on this trip who haven't reached their stop
   const list=[...Object.entries(used).filter(([,u])=>u.trip===st.tripId).map(([id,u])=>({id,name:u.name||'Passenger',type:TYPE[u.type]||'Regular',to:u.toName,km:u.toKm,cash:false})),
     ...cash.filter(c=>c.trip===st.tripId&&c.toKm!=null).map(c=>({id:c.id,name:'Cash passenger',type:'Cash',to:c.toName,km:c.toKm,cash:true}))].filter(p=>!done[p.id]);
   return list.map(p=>{const kmLeft=st.dir==='N'?st.km-p.km:p.km-st.km;return {...p,kmLeft,min:Math.max(0,kmLeft)/SPEED}}).sort((a,b)=>a.kmLeft-b.kmLeft)}
+const nextTrip=st=>`${st.bus.id}-${st.dir==='S'?st.leg:st.leg+1}-${st.dir==='S'?'N':'S'}`;
+function boardingLater(st){ // scanned before the turnaround; they ride the return trip
+  const used=store.get('used',{}),done=store.get('dropped',{}),nt=nextTrip(st);
+  return Object.entries(used).filter(([id,u])=>u.trip===nt&&!done[id]).map(([id,u])=>({id,name:u.name||'Passenger',type:TYPE[u.type]||'Regular',to:u.toName}))}
 function viewConductor(){
-  const bus=condBus(),st=busState(bus),[lv]=LEVEL[st.level],drops=dropoffs(st),online=navigator.onLine,queue=store.get('queue',0),soon=store.get('firstAlert',15);
-  const tabs=`<div class="ctabs" role="tablist">${[['scan','Scan'],['drops',`Drop-offs${drops.length?' · '+drops.length:''}`],['count','Count']].map(([k,l])=>`<button role="tab" data-ctab="${k}" aria-selected="${S.ctab===k}">${l}</button>`).join('')}</div>`;
+  const bus=condBus(),st=busState(bus),[lv]=LEVEL[st.level],drops=dropoffs(st),later=boardingLater(st),online=navigator.onLine,queue=store.get('queue',0),soon=store.get('firstAlert',15);
+  const tabs=`<div class="ctabs" role="tablist">${[['scan','Scan'],['drops',`Drop-offs${drops.length+later.length?' · '+(drops.length+later.length):''}`],['count','Count']].map(([k,l])=>`<button role="tab" data-ctab="${k}" aria-selected="${S.ctab===k}">${l}</button>`).join('')}</div>`;
   let body='';
   if(S.ctab==='scan') body=`${S.camera?`<div><video id="cam" playsinline muted></video><p class="fine" style="color:#93AA9E;margin-top:6px;text-align:center">Point at the passenger's ticket QR</p></div>`:resultBox(S.scan)}
     <button class="btn" data-act="${S.camera?'stopScan':'scan'}">${S.camera?'Stop':'Scan a ticket'}</button>
@@ -332,7 +341,9 @@ function viewConductor(){
   else if(S.ctab==='drops') body=`${drops.length?`<p class="dh">Getting off next</p>`+drops.map(p=>`<div class="pax ${p.min<=soon?'soon':''}"><span class="av">${p.cash?'₱':esc(initials(p.name)||'P')}</span>
       <div style="min-width:0"><b>${esc(p.name)} · ${esc(p.type)}</b><small>${esc(p.to)}</small></div><div class="km"><b>${p.kmLeft<0.05?'Here':p.kmLeft.toFixed(p.kmLeft<10?1:0)+' km'}</b><small>${p.kmLeft<0.05?'':'~'+mins(p.min)}</small></div>
       <button class="x" data-drop="${esc(p.id)}" aria-label="Mark ${esc(p.name)} as dropped off">✓</button></div>`).join('')
-      :`<div class="dark"><p class="fine">No drop-offs yet. Passengers appear here when you scan their ticket, or add a cash passenger's stop on the Count tab.</p></div>`}
+      :later.length?'':`<div class="dark"><p class="fine">No drop-offs yet. Passengers appear here when you scan their ticket, or add a cash passenger's stop on the Count tab.</p></div>`}
+    ${later.length?`<p class="dh">Riding after the turnaround · to ${st.dir==='S'?'Cebu City':'Oslob'}</p>`+later.map(p=>`<div class="pax later"><span class="av">${esc(initials(p.name)||'P')}</span>
+      <div style="min-width:0"><b>${esc(p.name)} · ${esc(p.type)}</b><small>${esc(p.to)}</small></div><div class="km"><small>Alerts start after the turn</small></div></div>`).join(''):''}
     <div class="dark row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><span class="fine">First alert before each stop</span>
       <span class="seg sm">${[10,15,20].map(n=>`<button data-first="${n}" aria-pressed="${soon===n}">${n} min</button>`).join('')}</span></div>
     <button class="btn sm g dkg" data-act="allowAlerts">${'Notification' in window&&Notification.permission==='granted'?'Alerts are on: sound, vibration and notification':'Turn on alerts (sound, vibration, notification)'}</button>
@@ -359,10 +370,11 @@ async function checkTicket(tok){
   else{const t=r.t,used=store.get('used',{});
     if(t.v!==today())sc={ok:false,title:'Expired',msg:`This ticket was for ${t.v}.`};
     else if(used[t.i])sc={ok:false,title:'Used already',msg:`Scanned at ${tfmt(used[t.i].at)} on Bus ${used[t.i].bus}.`};
-    else if(t.d!==st.dir)sc={ok:false,title:'Wrong direction',msg:`This ticket is for the trip ${t.d==='N'?'to Cebu City':'to Oslob'}.`};
+    else if(t.d!==st.dir&&eta(st,t.fk,t.d)>30)sc={ok:false,title:'Wrong direction',msg:`This ticket is for the trip ${t.d==='N'?'to Cebu City':'to Oslob'}.`};
     else if((busType(bus)==='aircon')!==(BUSES.find(b=>b.id===t.b)||bus).aircon)sc={ok:false,title:'Wrong bus type',msg:`This ticket is for an ${BUSES.find(b=>b.id===t.b).aircon?'aircon':'ordinary'} bus.`};
-    else{used[t.i]={at:Date.now(),bus:bus.id,trip:st.tripId,amount:t.a,name:t.n,type:t.p,toName:t.tn,toKm:t.tk};store.set('used',used);
-      store.set('board.'+st.tripId,store.get('board.'+st.tripId,0)+1);store.set('queue',store.get('queue',0)+1);
+    else{const trip=t.d===st.dir?st.tripId:nextTrip(st); // about to turn back: file under the return trip
+      used[t.i]={at:Date.now(),bus:bus.id,trip,amount:t.a,name:t.n,type:t.p,toName:t.tn,toKm:t.tk};store.set('used',used);
+      store.set('board.'+trip,store.get('board.'+trip,0)+1);store.set('queue',store.get('queue',0)+1);
       sc={ok:true,who:`${t.n?t.n+' · ':''}${TYPE[t.p]||'Regular'}`,route:`${t.fn} → ${t.tn}`,code:shortCode(t.i),
         note:t.b!==bus.id?`Bought for Bus ${t.b}: valid on the next bus going this way.`:(t.p!=='regular'?'Check the passenger\'s ID for the discount.':'')}}}
   S.scan=sc;stopCamera();render();try{navigator.vibrate&&navigator.vibrate(sc.ok?80:[60,60,60])}catch(e){}
@@ -449,7 +461,7 @@ function tick(){
   if(S.role==='conductor'){const changed=checkAlerts();const busy=S.camera||document.querySelector('.sheet')||(document.activeElement&&['INPUT','SELECT'].includes(document.activeElement.tagName))||document.querySelector('details[open]');
     if(!busy&&(changed||S.ctab==='drops'||Date.now()-lastFull>4000)){lastFull=Date.now();render()}return}
   if(S.role==='passenger'&&S.tab==='buses'&&S.view==='home'){updateMap(false);if(Date.now()-lastFull>3000){lastFull=Date.now();const l=document.getElementById('busList');if(l)l.innerHTML=busRows()}return}
-  if(S.role==='passenger'&&S.view==='bus'){const st=busState(BUSES.find(b=>b.id===S.busId)),m=eta(st,S.pick.km,tripDir()||st.dir),e=document.getElementById('busEta');if(e)e.textContent=m==null?'Passed':mins(m);return}
+  if(S.role==='passenger'&&S.view==='bus'){const st=busState(BUSES.find(b=>b.id===S.busId)),m=eta(st,S.pick.km,tripDir()||bestDir(st,S.pick.km)),e=document.getElementById('busEta');if(e)e.textContent=m==null?'Passed':mins(m);return}
   if(S.role==='operator'){updateMap(false)}
 }
 
@@ -502,5 +514,5 @@ window.addEventListener('online',()=>render());window.addEventListener('offline'
 
 render();setInterval(tick,1000);
 if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(()=>{});
-window.__gsbus={busState,BUSES,PLACES,TOWNS,LEN,fare,readToken,snap,S,render,dropoffs,checkAlerts};
+window.__gsbus={busState,eta,BUSES,PLACES,TOWNS,LEN,fare,readToken,snap,S,render,dropoffs,checkAlerts};
 })();
