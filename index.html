@@ -231,6 +231,15 @@ input[type=search]{width:100%;border:1.5px solid var(--br);background:var(--s);b
 .chk{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--ink)}
 input[type=date]{border:1px solid var(--line);background:var(--s);border-radius:12px;padding:12px;font:inherit;width:100%;box-sizing:border-box;color:var(--ink)}
 .err:empty{display:none}
+.pms{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.pm{display:flex;align-items:center;gap:10px;border:1px solid var(--line);background:var(--s);border-radius:14px;padding:10px 12px;font:600 14.5px var(--fb);color:var(--ink);text-align:left}
+.pm[aria-pressed="true"]{border:1.5px solid var(--br);background:var(--soft);color:var(--deep)}
+.pmi{width:30px;height:30px;border-radius:9px;background:var(--soft);color:var(--deep);display:grid;place-items:center;font:800 14px var(--fd);flex:none}
+.pm[aria-pressed="true"] .pmi{background:var(--br);color:#fff}
+.idok.wait{background:#FDF3E1;color:#8A5A12}
+.spin{display:inline-block;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;margin-right:8px;vertical-align:-1px;animation:sp .8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.spin{animation:none}}
 </style>
 </head>
 <body>

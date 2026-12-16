@@ -140,7 +140,7 @@ const initials=n=>(n||'').trim().split(/\s+/).map(w=>w[0]||'').join('').slice(0,
 /* ---------- state ---------- */
 const S={role:store.get('role','passenger'),tab:'buses',view:'home',type:store.get('type','aircon'),
   pick:store.get('pick',{name:'Poblacion, Oslob',km:TOWNS.find(t=>t.town==='Oslob').km}),dest:null,
-  searchFor:'dest',q:'',busId:null,ptype:'regular',ticketId:null,
+  searchFor:'dest',q:'',busId:null,ptype:'regular',pm:store.get('pm','gcash'),ticketId:null,
   condBus:store.get('condBus','2401'),ctab:'scan',scan:null,camera:false,rate:{stars:0,tags:[],text:''},alert:null};
 let stream=null,scanRaf=null,MAP=null;
 function toast(msg){document.querySelectorAll('.toast').forEach(x=>x.remove());const d=document.createElement('div');d.className='toast';d.textContent=msg;document.body.appendChild(d);setTimeout(()=>d.remove(),2800)}
@@ -312,7 +312,11 @@ function useGps(onPin){
 // ---- discount IDs: Student, Senior Citizen or PWD; the discount applies only while the ID is valid ----
 const ids=()=>store.get('ids',{});
 const dfmt=d=>new Date(d+'T00:00:00').toLocaleDateString('en-PH',{day:'numeric',month:'short',year:'numeric'});
-const idValid=k=>{const v=ids()[k];return !!v&&(v.noExpiry||new Date(v.validUntil+'T23:59:59').getTime()>=Date.now())};
+// The system checks each new ID (in the pilot: photo, name, number and date against the ID); the demo takes a few seconds.
+const ID_CHECK_MS=8000;
+function idStatus(k){const v=ids()[k];if(!v)return 'none';if(!v.noExpiry&&new Date(v.validUntil+'T23:59:59').getTime()<Date.now())return 'expired';return Date.now()<(v.checkAt||0)?'checking':'verified'}
+const idValid=k=>idStatus(k)==='verified';
+const effType=()=>S.ptype!=='regular'&&idValid(S.ptype)?S.ptype:'regular';   // discount only once the ID is confirmed
 function viewIdForm(){const k=S.idFor,old=ids()[k]||{},d=S.idDraft||(S.idDraft={kind:old.kind||(k==='student'?'Student ID':'Senior Citizen ID'),name:old.name||'',num:old.num||'',issuer:old.issuer||'',validUntil:old.validUntil||'',noExpiry:!!old.noExpiry,photo:old.photo||''});
   const sen=k==='senior',expired=old.kind&&!idValid(k);
   return `<div class="stack"><button class="back" data-act="idCancel">‹ Back</button><h1>${sen?'Senior or PWD ID':'Student ID'}</h1>
@@ -331,35 +335,49 @@ function readIdForm(){const d=S.idDraft,g=id=>(document.getElementById(id)||{}).
 function saveId(){const d=readIdForm(),err=m=>{const e=document.getElementById('idErr');if(e)e.textContent=m};
   if(!d.photo)return err('Add a photo of your ID.');if(!d.name||!d.num||!d.issuer)return err('Fill in all the fields.');
   if(!d.noExpiry){if(!d.validUntil)return err('Add the date your ID is valid until.');if(new Date(d.validUntil+'T23:59:59').getTime()<Date.now())return err('This ID has expired.')}
-  const all=ids();all[S.idFor]={...d,at:Date.now()};store.set('ids',all);S.ptype=S.idFor;S.idDraft=null;S.view='pay';render();toast(`${d.kind} saved`)}
+  const all=ids();all[S.idFor]={...d,at:Date.now(),checkAt:Date.now()+ID_CHECK_MS};store.set('ids',all);S.ptype=S.idFor;S.idDraft=null;S.view='pay';S.idSeen=idStatus(S.ptype);render()}
 // shrink the photo before keeping it on the phone
 function loadIdPhoto(file){if(!file)return;const r=new FileReader();r.onload=()=>{const img=new Image();img.onload=()=>{const sc=Math.min(1,900/Math.max(img.width,img.height)),c=document.createElement('canvas');c.width=Math.round(img.width*sc);c.height=Math.round(img.height*sc);c.getContext('2d').drawImage(img,0,0,c.width,c.height);
     readIdForm();S.idDraft.photo=c.toDataURL('image/jpeg',0.8);render()};img.src=r.result};r.readAsDataURL(file)}
 function viewPay(){if(!tripDir()){S.view='home';return viewHome()}
-  if(S.ptype!=='regular'&&!idValid(S.ptype))S.ptype='regular';
-  const ac=S.type==='aircon',f=fare(ac,S.pick.km,S.dest.km,S.ptype),credit=store.get('credit',0),use=Math.min(credit,f.total),due=Math.round((f.total-use)*100)/100;
+  if(S.ptype!=='regular'&&!['verified','checking'].includes(idStatus(S.ptype)))S.ptype='regular';
+  const ac=S.type==='aircon',f=fare(ac,S.pick.km,S.dest.km,effType()),credit=store.get('credit',0),use=Math.min(credit,f.total),due=Math.round((f.total-use)*100)/100;
   return `<div class="stack"><button class="back" data-act="home">‹ Back</button><h1>Pay for your trip</h1>
     <div class="fld"><div class="fr static"><span class="dot" style="background:#0B1A13"></span><span class="ft"><small>From</small><b>${esc(S.pick.name)}</b></span></div>
       <div class="fr static"><span class="dot" style="background:#0E9F5B"></span><span class="ft"><small>To</small><b>${esc(S.dest.name)}</b></span></div></div>
     <div class="card stack" style="gap:10px">
-      <div><p class="lbl">Bus type</p><div class="seg">${['aircon','ordinary'].map(k=>`<button data-btype="${k}" aria-pressed="${S.type===k}">${k==='aircon'?'Aircon':'Ordinary'}<small>${peso(fare(k==='aircon',S.pick.km,S.dest.km,S.ptype).total)}</small></button>`).join('')}</div></div>
+      <div><p class="lbl">Bus type</p><div class="seg">${['aircon','ordinary'].map(k=>`<button data-btype="${k}" aria-pressed="${S.type===k}">${k==='aircon'?'Aircon':'Ordinary'}<small>${peso(fare(k==='aircon',S.pick.km,S.dest.km,effType()).total)}</small></button>`).join('')}</div></div>
       <div><p class="lbl">Passenger</p><div class="seg">${Object.entries(TYPE).map(([k,v])=>`<button data-ptype="${k}" aria-pressed="${S.ptype===k}">${v}</button>`).join('')}</div>
-        ${S.ptype!=='regular'?(()=>{const v=ids()[S.ptype];return `<div class="idok"><span>✓ ${esc(v.kind)} · ${v.noExpiry?'no expiry':'valid until '+esc(dfmt(v.validUntil))}</span><button class="linkbtn" data-act="editId">Change</button></div>`})():''}</div>
+        ${S.ptype!=='regular'?(()=>{const v=ids()[S.ptype];return idStatus(S.ptype)==='checking'
+          ?`<div class="idok wait"><span><i class="spin"></i>Checking your ${esc(v.kind)}…</span></div>`
+          :`<div class="idok"><span>✓ ${esc(v.kind)} confirmed · ${v.noExpiry?'no expiry':'valid until '+esc(dfmt(v.validUntil))}</span><button class="linkbtn" data-act="editId">Change</button></div>`})():''}</div>
       <div><div class="kv"><span>Distance on the route</span><b>${f.km.toFixed(1)} km</b></div><div class="kv"><span>Fare, ${ac?'aircon':'ordinary'}</span><b>${peso(f.base)}</b></div>
-        ${f.disc?`<div class="kv"><span>${TYPE[S.ptype]} discount</span><b>−${peso(f.disc)}</b></div>`:''}
+        ${f.disc?`<div class="kv"><span>${TYPE[effType()]} discount</span><b>−${peso(f.disc)}</b></div>`:''}
         ${use?`<div class="kv"><span>Credit from an unused ticket</span><b>−${peso(use)}</b></div>`:''}
         <div class="kv"><span><b>To pay</b></span><b>${peso(due)}</b></div></div>
 </div>
     <label class="lbl" for="pname">First name (optional)</label><input type="text" id="pname" maxlength="24" placeholder="e.g. Juan" value="${esc(store.get('name',''))}">
-    <div class="gcash"><span class="lg">G</span><div><b style="color:#0B1A13">${due?'GCash':'Paid with credit'}</b></div></div>
+    ${due?`<div><p class="lbl">Pay with</p><div class="pms">${PM.map(m=>`<button class="pm" data-pm="${m.k}" aria-pressed="${S.pm===m.k}"><span class="pmi">${m.i}</span>${m.n}</button>`).join('')}</div></div>
+      ${S.pm==='card'?`<div class="card stack" style="gap:8px"><input type="text" id="ccNum" inputmode="numeric" autocomplete="cc-number" placeholder="Card number" maxlength="23">
+        <div class="row" style="gap:8px"><input type="text" id="ccExp" inputmode="numeric" autocomplete="cc-exp" placeholder="MM/YY" maxlength="5"><input type="text" id="ccCvc" inputmode="numeric" autocomplete="cc-csc" placeholder="CVC" maxlength="4"></div></div>`
+       :S.pm==='bank'?`<select id="bankSel" aria-label="Bank"><option value="">Choose your bank</option>${BANKS.map(b=>`<option${store.get('bank','')===b?' selected':''}>${b}</option>`).join('')}</select>`:''}
+      <p class="err" id="payErr" role="alert"></p>`:''}
     <button class="btn" id="confirmPay" data-act="confirmPay">${due?'Pay '+peso(due):'Use credit · '+peso(use)}</button></div>`}
+const PM=[{k:'gcash',n:'GCash',i:'G'},{k:'maya',n:'Maya',i:'M'},{k:'card',n:'Card',i:'💳'},{k:'bank',n:'Bank',i:'🏦'}];
+const BANKS=['AUB','BDO','BPI','China Bank','Landbank','Metrobank','PNB','RCBC','Security Bank','UnionBank'];
+// returns the label to show on the ticket, or null after showing what's missing
+function payMethod(){const err=m=>{const e=document.getElementById('payErr');if(e)e.textContent=m;return null},v=id=>((document.getElementById(id)||{}).value||'').trim();
+  if(S.pm==='card'){const n=v('ccNum').replace(/\D/g,''),x=v('ccExp'),c=v('ccCvc');if(n.length<13||n.length>19)return err('Check the card number.');if(!/^(0[1-9]|1[0-2])\/\d{2}$/.test(x))return err('Expiry as MM/YY.');
+    const [mm,yy]=x.split('/').map(Number);if(new Date(2000+yy,mm,1)<=new Date())return err('This card has expired.');if(!/^\d{3,4}$/.test(c))return err('Check the CVC.');return 'Card ···· '+n.slice(-4)}
+  if(S.pm==='bank'){const b=v('bankSel');if(!b)return err('Choose your bank.');store.set('bank',b);return b}
+  return S.pm==='maya'?'Maya':'GCash'}
 async function confirmPay(btn){
-  const ac=S.type==='aircon',f=fare(ac,S.pick.km,S.dest.km,S.ptype),credit=store.get('credit',0),use=Math.min(credit,f.total);
+  const ac=S.type==='aircon',ptype=effType(),f=fare(ac,S.pick.km,S.dest.km,ptype),credit=store.get('credit',0),use=Math.min(credit,f.total),due=Math.round((f.total-use)*100)/100;
+  const method=due?payMethod():'Credit';if(!method)return;
   btn.disabled=true;btn.textContent='Paying…';const name=(document.getElementById('pname')||{}).value?.trim()||'';store.set('name',name);
   const id=Array.from(crypto.getRandomValues(new Uint8Array(6)),x=>x.toString(36).padStart(2,'0')).join('').slice(0,10),at=Date.now();
-  if(S.ptype!=='regular'&&!idValid(S.ptype)){btn.disabled=false;S.ptype='regular';return render()}
-  const idv=S.ptype!=='regular'?ids()[S.ptype]:null;
-  const t={id,idValid:idv?(idv.noExpiry?'none':idv.validUntil):'',idKind:idv?idv.kind:'',aircon:ac,dir:tripDir(),fromName:S.pick.name,fromKm:S.pick.km,toName:S.dest.name,toKm:S.dest.km,type:S.ptype,name,total:f.total,credit:use,charged:Math.round((f.total-use)*100)/100,at,exp:at+VALID_MS};
+  const idv=ptype!=='regular'?ids()[ptype]:null;
+  const t={id,idValid:idv?(idv.noExpiry?'none':idv.validUntil):'',idKind:idv?idv.kind:'',aircon:ac,dir:tripDir(),fromName:S.pick.name,fromKm:S.pick.km,toName:S.dest.name,toKm:S.dest.km,type:ptype,method,name,total:f.total,credit:use,charged:Math.round((f.total-use)*100)/100,at,exp:at+VALID_MS};
   t.token=await makeToken(t);store.set('credit',Math.round((credit-use)*100)/100);const list=store.get('tickets',[]);list.unshift(t);store.set('tickets',list.slice(0,50));
   setTimeout(()=>{S.tab='tickets';S.view='ticket';S.ticketId=id;render();window.scrollTo(0,0)},600)}
 
@@ -384,7 +402,7 @@ function viewTicket(){const t=ticketsNow().find(x=>x.id===S.ticketId);if(!t){S.v
   return `<div class="stack"><button class="back" data-act="tickets">‹ My tickets</button>${head}
     <div class="card"><div class="kv"><span>Trip</span><b>${esc(t.fromName)} → ${esc(t.toName)}</b></div><div class="kv"><span>Bus type</span><b>${t.aircon?'Aircon':'Ordinary'}</b></div>
       <div class="kv"><span>Passenger</span><b>${esc(t.name||'')}${t.name?' · ':''}${TYPE[t.type]}</b></div>
-      <div class="kv"><span>Paid</span><b>${peso(t.total)}${t.credit?` (${peso(t.credit)} from credit)`:''}</b></div>
+      <div class="kv"><span>Paid</span><b>${peso(t.total)} · ${esc(t.method||'GCash')}${t.credit&&t.method!=='Credit'?` + ${peso(t.credit)} credit`:''}</b></div>
       <div class="kv"><span>${st==='paid'?'Valid until':'Was valid until'}</span><b>${esc(dayTime(t.exp))}</b></div></div>
     ${st==='confirmed'?(t.rated?`<div class="card"><p class="fine">You rated this ride <span class="stars">${'★'.repeat(t.rated)}</span>. Thank you!</p></div>`:`<button class="btn g" data-act="rate">I've arrived · rate this ride</button>`)
       :st==='paid'?`<button class="linkbtn" data-act="expire" style="align-self:center">Demo: pretend 24 hours passed without riding</button>`:''}</div>`}
@@ -547,6 +565,8 @@ function tick(){
   if(S.role==='passenger'&&S.tab==='tickets'){const before=JSON.stringify(store.get('tickets',[]).map(ticketState));const after=JSON.stringify(ticketsNow().map(ticketState));
     if(before!==after){render();const t=ticketsNow().find(x=>x.id===S.ticketId);if(t&&ticketState(t)==='confirmed'){toast(`Ticket confirmed · Bus ${t.bus}. Enjoy the ride!`);try{navigator.vibrate&&navigator.vibrate(120)}catch(e){}}}return}
   if(S.role==='operator'){updateMap(false)}
+  // payment page: when the ID check finishes, apply the discount
+  if(S.role==='passenger'&&S.view==='pay'&&S.ptype!=='regular'){const st=idStatus(S.ptype);if(S.idSeen==='checking'&&st==='verified'){const keep=['ccNum','ccExp','ccCvc','pname','bankSel'].map(id=>[id,(document.getElementById(id)||{}).value]);render();keep.forEach(([id,v])=>{const e=document.getElementById(id);if(e&&v!=null)e.value=v});toast(`${ids()[S.ptype].kind} confirmed · 20% off`)}S.idSeen=st}
 }
 
 /* ---------- events ---------- */
@@ -557,7 +577,8 @@ app.addEventListener('click',async e=>{
   if(d.tab){S.tab=d.tab;S.view=d.tab==='buses'?'home':'list';return render()}
   if(d.btype){S.type=d.btype;store.set('type',S.type);return render()}
   if(d.place){const p=PLACES.find(x=>x.name===d.place);return chosePlace(p.kind==='town'||p.kind==='terminal'?p.name:`${p.name}${p.name.includes(p.area)?'':', '+p.area}`,p.km)}
-  if(d.ptype){if(d.ptype!=='regular'&&!idValid(d.ptype)){S.idFor=d.ptype;S.idDraft=null;S.view='idForm';render();window.scrollTo(0,0);return}S.ptype=d.ptype;return render()}
+  if(d.pm){S.pm=d.pm;store.set('pm',d.pm);return render()}
+  if(d.ptype){if(d.ptype!=='regular'&&!['verified','checking'].includes(idStatus(d.ptype))){S.idFor=d.ptype;S.idDraft=null;S.view='idForm';render();window.scrollTo(0,0);return}S.ptype=d.ptype;return render()}
   if(d.idkind){readIdForm();S.idDraft.kind=d.idkind;if(d.idkind!=='Senior Citizen ID')S.idDraft.noExpiry=false;return render()}
   if(d.ticket){S.ticketId=d.ticket;S.tab='tickets';S.view='ticket';render();window.scrollTo(0,0);return}
   if(d.star){S.rate.stars=+d.star;return render()}
@@ -610,5 +631,5 @@ function glide(ts){requestAnimationFrame(glide);if(!MAP||document.hidden||ts-las
     const r=mk.getElement()&&mk.getElement().querySelector('.rot');if(r){const rot=(st.dir==='N'?p.brg+180:p.brg)%360;r.style.transform=r.style.transform.replace(/rotate\([^)]*\)/,`rotate(${rot}deg)`)}}}
 requestAnimationFrame(glide);
 if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(()=>{});
-window.__gsbus={ids,idValid,busState,eta,upcoming,nextDeparture,departures,boardingNow,atTerminal,BUSES,PLACES,TOWNS,LEN,fare,readToken,snap,S,render,dropoffs,checkAlerts};
+window.__gsbus={ids,idValid,idStatus,busState,eta,upcoming,nextDeparture,departures,boardingNow,atTerminal,BUSES,PLACES,TOWNS,LEN,fare,readToken,snap,S,render,dropoffs,checkAlerts};
 })();

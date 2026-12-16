@@ -16,9 +16,11 @@ full amount becomes credit and comes off the next trip. Rate the ride after you 
 At the Cebu South Bus Terminal or the Bato terminal, the list shows the buses boarding now (leaving time, bus number,
 bay, seats), for information only. **Buy a Ticket** is pinned at the bottom; the payment page has the bus type (Aircon or
 Ordinary) and passenger type. No booking fee. **Student** and **Senior / PWD** need an ID first: photo, name, ID number,
-school or issuing city, and the date it's valid until (senior citizen IDs can have no expiry). The 20% discount only
-applies while the ID is valid, and the conductor's scan shows the ID's validity. In the pilot, IDs are reviewed before the
-first discounted trip; in the demo they're accepted at once and kept on the phone.
+school or issuing city, and the date it's valid until (senior citizen IDs can have no expiry). The system checks the
+ID first; the 20% discount applies only once it's confirmed and while it's valid, and the conductor's scan shows the ID's
+validity. In the demo the check takes about 8 seconds and the ID is kept on the phone.
+
+Pay with GCash, Maya, a card (number, MM/YY, CVC) or a bank (choose from the list). The ticket shows how it was paid.
 
 **Conductor:** scan tickets (checked on the phone, no internet), **Drop-offs** with an alert about 15 minutes before each
 stop (10, 15 or 20) and again about 2 minutes or 1 km before, and the on-board count (+1 cash with an optional stop,
