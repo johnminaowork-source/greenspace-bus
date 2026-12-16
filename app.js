@@ -70,7 +70,7 @@ const POPULAR_PICK=['Poblacion, Oslob','Poblacion, Argao','Poblacion, Carcar'];
 
 /* ---------- buses (simulated from the clock) ---------- */
 const SPEED=0.8;                                  // km per minute, average with stops
-const RUN=LEN/SPEED, DWELL=15, CYCLE=2*(RUN+DWELL);
+const RUN=LEN/SPEED, DWELL=40, CYCLE=2*(RUN+DWELL);   // buses load at each terminal for about 40 min, so one of each type is always boarding
 const GAP_KM=30, PER_TYPE=Math.round(CYCLE/(GAP_KM/SPEED)), N_BUS=PER_TYPE*2;   // each type runs about every 30 km; aircon and ordinary alternate, 15 km apart
 const WEAK=[townKm('Alcoy')+1.5,townKm('Boljoon')-1.5];   // weak signal over the hills between Alcoy and Boljoon
 // Fleet is based at the Bato terminal. Offsets are in minutes along the loop (Cebu → Bato → Cebu); even ids aircon, odd ordinary.
@@ -205,15 +205,15 @@ const bayOf=st=>1+Math.floor(hash(st.bus.id+'-'+st.leg)*8);   // demo bays 1–8
 function departures(type=S.type,t=now()){const dir=tripDir(),tk=termKmFor(dir);
   return BUSES.filter(b=>busType(b)===type).map(b=>busState(b,t)).map(st=>{const leaves=eta(st,tk,dir),boarding=st.status==='terminal'&&st.dir===dir;
     return {st,leaves,boarding,arrivesIn:boarding?0:Math.max(0,leaves-DWELL)}}).filter(x=>x.leaves<=120).sort((a,b)=>a.leaves-b.leaves)}
-function departureRows(){const dir=tripDir(),deps=departures(),tn=S.type==='aircon'?'Aircon':'Ordinary',from=dir==='S'?'Bato':'Cebu City',term=dir==='S'?'Cebu South Bus Terminal':'the Bato terminal';
-  if(!deps.length)return `<div class="card"><p class="fine">No ${S.type} departures in the next 2 hours.</p></div>`;
-  const board=deps.filter(d=>d.boarding).length,soon=deps.filter(d=>!d.boarding&&d.arrivesIn<=60).length;
-  return `<div class="dtiles"><div class="dtile"><b>${board}</b><span>boarding now</span></div><div class="dtile"><b>${soon}</b><span>arriving in the next hour</span></div></div>
-    <p class="dh2">Departures from ${esc(term)} · ${tn} · ${esc(dirName(dir))}</p>`+deps.slice(0,6).map((d,i)=>{const [lv,cl]=LEVEL[d.st.level],at=now()+d.leaves*60000;
-    return `<div class="dep ${i===0?'next':''}"><div class="tm">${esc(tfmt(at).replace(/\s?[AP]M$/i,''))}<small>${/PM/i.test(tfmt(at))?'PM':'AM'} · ${d.leaves<1?'now':'in '+mins(d.leaves)}</small></div>
+const boardingNow=(type=S.type,t=now())=>departures(type,t).filter(d=>d.boarding);
+// At a terminal: only the buses boarding now, for information. Nothing to tap; the ticket is for the trip, not a bus.
+function departureRows(){const dir=tripDir(),b=boardingNow(),tn=S.type==='aircon'?'Aircon':'Ordinary',term=dir==='S'?'Cebu South Bus Terminal':'the Bato terminal';
+  if(!b.length){const n=departures().find(d=>!d.boarding);return `<div class="card"><p class="fine">No ${S.type} bus is boarding right now.${n?` The next one starts boarding in about ${mins(n.arrivesIn)}.`:''}</p></div>`}
+  return `<p class="dh2">Boarding now at ${esc(term)} · ${tn}</p>`+b.map(d=>{const [lv,cl]=LEVEL[d.st.level],at=now()+d.leaves*60000;
+    return `<div class="dep"><div class="tm">${esc(tfmt(at).replace(/\s?[AP]M$/i,''))}<small>${/PM/i.test(tfmt(at))?'PM':'AM'} · ${d.leaves<1?'leaving':'in '+mins(d.leaves)}</small></div>
       <span class="bno">Bus ${esc(d.st.bus.id)}</span>
-      <span class="t"><b>${d.boarding?`Boarding now · Bay ${bayOf(d.st)}`:`Arriving from ${from}`}</b><span>${d.boarding?`Leaves in ${mins(d.leaves)}`:d.arrivesIn<1?'Pulling in now':`Due at the terminal in ${mins(d.arrivesIn)}`}</span><br>
-      ${d.boarding?`<span class="pill ${cl}">${lv}</span>`:'<span class="pill gy">Not boarding yet</span>'}</span></div>`}).join('')}
+      <span class="t"><b>Boarding · Bay ${bayOf(d.st)}</b><span>${d.st.onboard} on board · ${d.st.bus.cap} seats</span><br><span class="pill ${cl}">${lv}</span></span></div>`}).join('')
+    +`<p class="fine" style="text-align:center">For your information only. Your ticket works on any ${S.type} bus going your way.</p>`}
 function viewHome(){const dir=tripDir(),held=dir&&ticketsNow().find(t=>ticketState(t)==='paid'&&Math.abs(t.fromKm-S.pick.km)<0.3&&Math.abs(t.toKm-S.dest.km)<0.3&&t.aircon===(S.type==='aircon'));
   const f=dir?fare(S.type==='aircon',S.pick.km,S.dest.km,'regular'):null,credit=store.get('credit',0);
   return `<div class="stack">
@@ -223,13 +223,13 @@ function viewHome(){const dir=tripDir(),held=dir&&ticketsNow().find(t=>ticketSta
     </div>
     ${credit>0?`<div class="credit">You have <b>${peso(credit)}</b> credit from an unused ticket. It comes off your next trip.</div>`:''}
     <div class="mapcard"><div id="map" class="map" role="region" aria-label="Map of buses heading your way"></div><button class="recenter" data-act="recenter" aria-label="Show my pick-up and the nearest bus">◎</button></div>
-    ${dir?`<div class="seg tabs2" role="tablist" aria-label="Bus type"><button role="tab" data-btype="aircon" aria-selected="${S.type==='aircon'}">Aircon${atTerminal()?`<small>${departures('aircon').length} in the next 2 h</small>`:''}</button><button role="tab" data-btype="ordinary" aria-selected="${S.type==='ordinary'}">Ordinary${atTerminal()?`<small>${departures('ordinary').length} in the next 2 h</small>`:''}</button></div>`:''}
+    ${dir?`<div class="seg tabs2" role="tablist" aria-label="Bus type"><button role="tab" data-btype="aircon" aria-selected="${S.type==='aircon'}">Aircon${atTerminal()?`<small>${boardingNow('aircon').length} boarding</small>`:''}</button><button role="tab" data-btype="ordinary" aria-selected="${S.type==='ordinary'}">Ordinary${atTerminal()?`<small>${boardingNow('ordinary').length} boarding</small>`:''}</button></div>`:''}
     <div class="stack" id="busList">${atTerminal()?departureRows():busRows()}</div>
     ${!dir?'':held?`<button class="btn" data-ticket="${held.id}">Show my ticket for this trip</button><p class="fine" style="text-align:center">Already paid · valid until ${esc(dayTime(held.exp))}</p>`
       :`<div class="card trip"><div><p class="fine">${S.type==='aircon'?'Aircon':'Ordinary'} trip · ${f.km.toFixed(1)} km</p><b>${esc(S.pick.name)} → ${esc(S.dest.name)}</b></div><div class="tp">${peso(f.total)}</div></div>
       <button class="btn buy" data-act="toPay">Buy a Ticket</button>
       <p class="fine" style="text-align:center">Pay ahead. Your ticket works on any ${S.type} bus going your way within 24 hours. Not used? It becomes credit for your next ride.</p>`}
-    <p class="fine" style="text-align:center">No data where you are? In the pilot, text <b>BUS ${esc(S.pick.name.split(',').pop().trim().toUpperCase())}</b> to get the next arrivals by SMS.</p>
+    <p class="fine" style="text-align:center">No data where you are? In the pilot, text <b>BUS ${esc(placeAt(S.pick.km).area.toUpperCase())}</b> to get the next arrivals by SMS.</p>
   </div>`}
 // Buses heading the rider's way. No bus numbers here: the rider learns their bus when the conductor scans the ticket.
 function busRows(){const ups=upcoming();const dir=tripDir();
@@ -247,7 +247,7 @@ function busRows(){const ups=upcoming();const dir=tripDir();
       <span class="t"><b>${tn}${i===0?' <span class="ntag">Nearest</span>':''}</b><span>${where}</span><br><span class="pill ${cl}" style="margin-top:4px">${lv}</span></span>
       <span class="eta"><b>${mins(m)}</b><span>${st.estimated?'about · ':''}to you</span></span></div>`}).join('')}
 function homeMap(){
-  mountMap('map',{pick:S.pick,dest:S.dest,states:()=>{if(atTerminal())return departures().slice(0,6).map((d,i)=>({st:d.st,nearest:i===0,faded:i>0,tag:'Next',label:d.leaves<1?'leaving':'leaves in '+mins(d.leaves)}));
+  mountMap('map',{pick:S.pick,dest:S.dest,states:()=>{if(atTerminal())return boardingNow().map((d,i)=>({st:d.st,nearest:i===0,faded:false,tag:'Boarding',label:d.leaves<1?'leaving':'leaves in '+mins(d.leaves)}));
     const ups=upcoming();if(!ups.length){const n=nextDeparture();return n?[{st:n.st,nearest:true,faded:false,tag:'Next',label:'leaves in '+mins(n.leaves)}]:[]}
     return ups.slice(0,8).map((u,i)=>({st:u.st,nearest:i===0,faded:i>0,label:mins(u.m)}))}});
 }
@@ -314,6 +314,7 @@ function viewPay(){if(!tripDir()){S.view='home';return viewHome()}
     <div class="fld"><div class="fr static"><span class="dot" style="background:#0B1A13"></span><span class="ft"><small>From</small><b>${esc(S.pick.name)}</b></span></div>
       <div class="fr static"><span class="dot" style="background:#0E9F5B"></span><span class="ft"><small>To</small><b>${esc(S.dest.name)}</b></span></div></div>
     <div class="card stack" style="gap:10px">
+      <div><p class="lbl">Bus type</p><div class="seg">${['aircon','ordinary'].map(k=>`<button data-btype="${k}" aria-pressed="${S.type===k}">${k==='aircon'?'Aircon':'Ordinary'}<small>${peso(fare(k==='aircon',S.pick.km,S.dest.km,S.ptype).total)}</small></button>`).join('')}</div></div>
       <div><p class="lbl">Passenger</p><div class="seg">${Object.entries(TYPE).map(([k,v])=>`<button data-ptype="${k}" aria-pressed="${S.ptype===k}">${v}</button>`).join('')}</div>
         ${S.ptype!=='regular'?'<p class="fine" style="margin-top:6px">20% off. Show your ID to the conductor when you board.</p>':''}</div>
       <div><div class="kv"><span>Distance on the route</span><b>${f.km.toFixed(1)} km</b></div><div class="kv"><span>Fare, ${ac?'aircon':'ordinary'}</span><b>${peso(f.base)}</b></div>
@@ -321,7 +322,7 @@ function viewPay(){if(!tripDir()){S.view='home';return viewHome()}
         <div class="kv"><span>Booking fee</span><b>${peso(f.fee)}</b></div>
         ${use?`<div class="kv"><span>Credit from an unused ticket</span><b>−${peso(use)}</b></div>`:''}
         <div class="kv"><span><b>To pay</b></span><b>${peso(due)}</b></div></div>
-      <p class="fine">Valid on any ${ac?'aircon':'ordinary'} bus going ${tripDir()==='N'?'to Cebu City':'to '+END} for 24 hours. Not used? The full amount goes back to you as credit. Sample fares for the demo.</p></div>
+      <p class="fine">Valid on any ${ac?'aircon':'ordinary'} bus going your way for 24 hours. Not used? The full amount goes back to you as credit. Sample fares for the demo.</p></div>
     <label class="lbl" for="pname">Your first name (optional, so the conductor knows your stop)</label><input type="text" id="pname" maxlength="24" placeholder="e.g. Juan" value="${esc(store.get('name',''))}">
     <div class="gcash"><span class="lg">G</span><div><b style="color:#0B1A13">${due?'GCash':'Paid with credit'}</b><p class="fine">Demo: no money is charged.</p></div></div>
     <button class="btn" id="confirmPay" data-act="confirmPay">${due?'Pay '+peso(due):'Use credit · '+peso(use)}</button></div>`}
@@ -576,5 +577,5 @@ function glide(ts){requestAnimationFrame(glide);if(!MAP||document.hidden||ts-las
     const r=mk.getElement()&&mk.getElement().querySelector('.rot');if(r){const rot=(st.dir==='N'?p.brg+180:p.brg)%360;r.style.transform=r.style.transform.replace(/rotate\([^)]*\)/,`rotate(${rot}deg)`)}}}
 requestAnimationFrame(glide);
 if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(()=>{});
-window.__gsbus={busState,eta,upcoming,nextDeparture,departures,atTerminal,BUSES,PLACES,TOWNS,LEN,fare,readToken,snap,S,render,dropoffs,checkAlerts};
+window.__gsbus={busState,eta,upcoming,nextDeparture,departures,boardingNow,atTerminal,BUSES,PLACES,TOWNS,LEN,fare,readToken,snap,S,render,dropoffs,checkAlerts};
 })();
