@@ -1,7 +1,7 @@
 # Greenspace Bus (demo)
 
 See incoming buses, pay the fare in the app, and board with a QR ticket the conductor scans.
-Demo route: Cebu South Bus Terminal – Bato via Oslob and Santander, along Natalio Bacalso Avenue (about 140 km). The fleet is based at the Bato terminal; each bus type runs about every 30 km in each direction (20 buses), at an average 48 km/h including stops.
+Demo route: Cebu South Bus Terminal – Bato via Oslob and Santander, along Natalio Bacalso Avenue (about 140 km). The fleet is based at the Bato terminal; each bus type runs about every 30 km in each direction (32 buses), at an average 48 km/h including stops. Buses queue at each terminal for about 2 hours, so 3–4 of each type are boarding at once, leaving one after another.
 
 Open `index.html` through any web server (tickets use the browser's crypto, which needs `https` or `localhost`).
 Three views, switched at the top: **Passenger**, **Conductor** and **Operator**.
@@ -12,6 +12,13 @@ appear: the ones heading your way, on a street map and in a list, with Aircon / 
 trip ("Your ticket from Oslob to Cebu City is paid"), valid on any bus of that type going your way for 24 hours. When
 the conductor scans it, the ticket shows **Ticket confirmed · Bus 2415 · Enjoy the ride!** Not used within 24 hours? The
 full amount becomes credit and comes off the next trip. Rate the ride after you arrive.
+
+At the Cebu South Bus Terminal or the Bato terminal, the list shows the buses boarding now (leaving time, bus number,
+bay, seats), for information only. **Buy a Ticket** is pinned at the bottom; the payment page has the bus type (Aircon or
+Ordinary) and passenger type. No booking fee. **Student** and **Senior / PWD** need an ID first: photo, name, ID number,
+school or issuing city, and the date it's valid until (senior citizen IDs can have no expiry). The 20% discount only
+applies while the ID is valid, and the conductor's scan shows the ID's validity. In the pilot, IDs are reviewed before the
+first discounted trip; in the demo they're accepted at once and kept on the phone.
 
 **Conductor:** scan tickets (checked on the phone, no internet), **Drop-offs** with an alert about 15 minutes before each
 stop (10, 15 or 20) and again about 2 minutes or 1 km before, and the on-board count (+1 cash with an optional stop,

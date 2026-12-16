@@ -70,7 +70,7 @@ const POPULAR_PICK=['Poblacion, Oslob','Poblacion, Argao','Poblacion, Carcar'];
 
 /* ---------- buses (simulated from the clock) ---------- */
 const SPEED=0.8;                                  // km per minute, average with stops
-const RUN=LEN/SPEED, DWELL=40, CYCLE=2*(RUN+DWELL);   // buses load at each terminal for about 40 min, so one of each type is always boarding
+const RUN=LEN/SPEED, DWELL=120, CYCLE=2*(RUN+DWELL);   // buses queue and load at each terminal for about 2 h, so 3–4 of each type are boarding, leaving one after another
 const GAP_KM=30, PER_TYPE=Math.round(CYCLE/(GAP_KM/SPEED)), N_BUS=PER_TYPE*2;   // each type runs about every 30 km; aircon and ordinary alternate, 15 km apart
 const WEAK=[townKm('Alcoy')+1.5,townKm('Boljoon')-1.5];   // weak signal over the hills between Alcoy and Boljoon
 // Fleet is based at the Bato terminal. Offsets are in minutes along the loop (Cebu → Bato → Cebu); even ids aircon, odd ordinary.
@@ -109,9 +109,9 @@ const dirName=d=>d==='N'?'To Cebu City':'To '+END;
 function fromName(st){return st.dir==='N'?END:'Cebu City'}
 
 /* ---------- fares (sample rates; the pilot uses the operator's fare matrix) ---------- */
-const FEE=3,DISC=0.2,TYPE={regular:'Regular',student:'Student',senior:'Senior / PWD'};
+const DISC=0.2,TYPE={regular:'Regular',student:'Student',senior:'Senior / PWD'};
 function fare(aircon,fromKm,toKm,type){const d=Math.abs(fromKm-toKm);let f=aircon?15+Math.max(0,d-5)*2.2:13+Math.max(0,d-5)*1.8;f=Math.round(f);
-  const disc=type!=='regular'?Math.round(f*DISC*100)/100:0;return {km:d,base:f,disc,fare:f-disc,fee:FEE,total:f-disc+FEE}}
+  const disc=type!=='regular'?Math.round(f*DISC*100)/100:0;return {km:d,base:f,disc,fare:f-disc,total:f-disc}}
 
 /* ---------- tickets: signed so the conductor can check them offline ---------- */
 const DEMO_KEY='greenspace-bus-demo-signing-key';
@@ -123,7 +123,7 @@ async function sign(s){return b64u(await crypto.subtle.sign('HMAC',await key(),n
 const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
 // A ticket is for a trip (from → to, aircon or ordinary), not a bus. Valid on any bus going that way for 24 hours.
 const VALID_MS=24*3600*1000;
-async function makeToken(t){const body=b64uStr(JSON.stringify({i:t.id,c:t.aircon?'a':'o',d:t.dir,fn:t.fromName,fk:+t.fromKm.toFixed(2),tn:t.toName,tk:+t.toKm.toFixed(2),p:t.type,n:t.name||'',a:t.total,x:t.exp}));return `GSB2.${body}.${await sign(body)}`}
+async function makeToken(t){const body=b64uStr(JSON.stringify({i:t.id,c:t.aircon?'a':'o',d:t.dir,fn:t.fromName,fk:+t.fromKm.toFixed(2),tn:t.toName,tk:+t.toKm.toFixed(2),p:t.type,n:t.name||'',a:t.total,x:t.exp,iv:t.idValid||''}));return `GSB2.${body}.${await sign(body)}`}
 const dayTime=ms=>new Date(ms).toLocaleString('en-PH',{weekday:'short',hour:'numeric',minute:'2-digit'});
 // Ticket status on this phone: paid (waiting to board), confirmed (scanned, with the bus), credited (unused after 24 h).
 function ticketsNow(){const list=store.get('tickets',[]),used=store.get('used',{});let credit=store.get('credit',0),changed=false;
@@ -205,15 +205,17 @@ const bayOf=st=>1+Math.floor(hash(st.bus.id+'-'+st.leg)*8);   // demo bays 1–8
 function departures(type=S.type,t=now()){const dir=tripDir(),tk=termKmFor(dir);
   return BUSES.filter(b=>busType(b)===type).map(b=>busState(b,t)).map(st=>{const leaves=eta(st,tk,dir),boarding=st.status==='terminal'&&st.dir===dir;
     return {st,leaves,boarding,arrivesIn:boarding?0:Math.max(0,leaves-DWELL)}}).filter(x=>x.leaves<=120).sort((a,b)=>a.leaves-b.leaves)}
-const boardingNow=(type=S.type,t=now())=>departures(type,t).filter(d=>d.boarding);
+function boardingNow(type=S.type,t=now()){const dir=tripDir(),tk=termKmFor(dir);
+  return BUSES.filter(b=>busType(b)===type).map(b=>busState(b,t)).filter(st=>st.status==='terminal'&&st.dir===dir)
+    .map(st=>({st,leaves:eta(st,tk,dir),boarding:true,arrivesIn:0})).sort((a,b)=>a.leaves-b.leaves)}
 // At a terminal: only the buses boarding now, for information. Nothing to tap; the ticket is for the trip, not a bus.
 function departureRows(){const dir=tripDir(),b=boardingNow(),tn=S.type==='aircon'?'Aircon':'Ordinary',term=dir==='S'?'Cebu South Bus Terminal':'the Bato terminal';
   if(!b.length){const n=departures().find(d=>!d.boarding);return `<div class="card"><p class="fine">No ${S.type} bus is boarding right now.${n?` The next one starts boarding in about ${mins(n.arrivesIn)}.`:''}</p></div>`}
-  return `<p class="dh2">Boarding now at ${esc(term)} · ${tn}</p>`+b.map(d=>{const [lv,cl]=LEVEL[d.st.level],at=now()+d.leaves*60000;
+  return `<p class="dh2">Boarding now · ${tn}</p>`+b.map(d=>{const [lv,cl]=LEVEL[d.st.level],at=now()+d.leaves*60000;
     return `<div class="dep"><div class="tm">${esc(tfmt(at).replace(/\s?[AP]M$/i,''))}<small>${/PM/i.test(tfmt(at))?'PM':'AM'} · ${d.leaves<1?'leaving':'in '+mins(d.leaves)}</small></div>
       <span class="bno">Bus ${esc(d.st.bus.id)}</span>
       <span class="t"><b>Boarding · Bay ${bayOf(d.st)}</b><span>${d.st.onboard} on board · ${d.st.bus.cap} seats</span><br><span class="pill ${cl}">${lv}</span></span></div>`}).join('')
-    +`<p class="fine" style="text-align:center">For your information only. Your ticket works on any ${S.type} bus going your way.</p>`}
+}
 function viewHome(){const dir=tripDir(),held=dir&&ticketsNow().find(t=>ticketState(t)==='paid'&&Math.abs(t.fromKm-S.pick.km)<0.3&&Math.abs(t.toKm-S.dest.km)<0.3&&t.aircon===(S.type==='aircon'));
   const f=dir?fare(S.type==='aircon',S.pick.km,S.dest.km,'regular'):null,credit=store.get('credit',0);
   return `<div class="stack">
@@ -228,12 +230,11 @@ function viewHome(){const dir=tripDir(),held=dir&&ticketsNow().find(t=>ticketSta
     ${!dir?'':held?`<button class="btn" data-ticket="${held.id}">Show my ticket for this trip</button><p class="fine" style="text-align:center">Already paid · valid until ${esc(dayTime(held.exp))}</p>`
       :`<div class="card trip"><div><p class="fine">${S.type==='aircon'?'Aircon':'Ordinary'} trip · ${f.km.toFixed(1)} km</p><b>${esc(S.pick.name)} → ${esc(S.dest.name)}</b></div><div class="tp">${peso(f.total)}</div></div>
       <button class="btn buy" data-act="toPay">Buy a Ticket</button>
-      <p class="fine" style="text-align:center">Pay ahead. Your ticket works on any ${S.type} bus going your way within 24 hours. Not used? It becomes credit for your next ride.</p>`}
-    <p class="fine" style="text-align:center">No data where you are? In the pilot, text <b>BUS ${esc(placeAt(S.pick.km).area.toUpperCase())}</b> to get the next arrivals by SMS.</p>
+`}
   </div>`}
 // Buses heading the rider's way. No bus numbers here: the rider learns their bus when the conductor scans the ticket.
 function busRows(){const ups=upcoming();const dir=tripDir();
-  if(!dir)return `<button class="card pickdest" data-act="searchDest"><b>Where are you going?</b><span class="fine">Choose your destination and we'll show the buses heading your way, with the exact fare.</span></button>`;
+  if(!dir)return `<button class="card pickdest" data-act="searchDest"><b>Where are you going?</b></button>`;
   const tn=S.type==='aircon'?'Aircon':'Ordinary';
   if(!ups.length){const n=nextDeparture(),term=dir==='N'?'the Bato terminal':'Cebu South Bus Terminal';
     if(!n)return `<div class="card"><p class="fine">No ${S.type} buses heading your way right now.</p></div>`;
@@ -308,7 +309,34 @@ function useGps(onPin){
 }
 
 /* ---------- passenger: bus, fare, pay ---------- */
+// ---- discount IDs: Student, Senior Citizen or PWD; the discount applies only while the ID is valid ----
+const ids=()=>store.get('ids',{});
+const dfmt=d=>new Date(d+'T00:00:00').toLocaleDateString('en-PH',{day:'numeric',month:'short',year:'numeric'});
+const idValid=k=>{const v=ids()[k];return !!v&&(v.noExpiry||new Date(v.validUntil+'T23:59:59').getTime()>=Date.now())};
+function viewIdForm(){const k=S.idFor,old=ids()[k]||{},d=S.idDraft||(S.idDraft={kind:old.kind||(k==='student'?'Student ID':'Senior Citizen ID'),name:old.name||'',num:old.num||'',issuer:old.issuer||'',validUntil:old.validUntil||'',noExpiry:!!old.noExpiry,photo:old.photo||''});
+  const sen=k==='senior',expired=old.kind&&!idValid(k);
+  return `<div class="stack"><button class="back" data-act="idCancel">‹ Back</button><h1>${sen?'Senior or PWD ID':'Student ID'}</h1>
+    ${expired?`<p class="err">Your ID expired on ${esc(dfmt(old.validUntil))}. Add your new one.</p>`:''}
+    ${sen?`<div class="seg">${['Senior Citizen ID','PWD ID'].map(x=>`<button data-idkind="${x}" aria-pressed="${d.kind===x}">${x.replace(' ID','')}</button>`).join('')}</div>`:''}
+    <label class="upload ${d.photo?'has':''}" id="idUp"><input type="file" accept="image/*" capture="environment" id="idPhoto" hidden>${d.photo?`<img src="${d.photo}" alt="Photo of your ID">`:'<span class="ui">📷</span><b>Photo of your ID</b><span class="fine">Front side, all corners showing</span>'}</label>
+    <label class="lbl" for="idName">Full name on the ID</label><input type="text" id="idName" maxlength="60" value="${esc(d.name)}" autocomplete="name">
+    <label class="lbl" for="idNum">ID number</label><input type="text" id="idNum" maxlength="30" value="${esc(d.num)}">
+    <label class="lbl" for="idIssuer">${sen?'Issued by (city or municipality)':'School'}</label><input type="text" id="idIssuer" maxlength="60" value="${esc(d.issuer)}">
+    <label class="lbl" for="idValid">Valid until</label><input type="date" id="idValid" value="${esc(d.validUntil)}" ${d.noExpiry?'disabled':''}>
+    ${sen&&d.kind==='Senior Citizen ID'?`<label class="chk"><input type="checkbox" id="idNoExp" ${d.noExpiry?'checked':''}> No expiry date on the ID</label>`:''}
+    <p class="err" id="idErr" role="alert"></p>
+    <button class="btn" data-act="idSave">Save ID</button></div>`}
+function readIdForm(){const d=S.idDraft,g=id=>(document.getElementById(id)||{}).value;d.name=(g('idName')||'').trim();d.num=(g('idNum')||'').trim();d.issuer=(g('idIssuer')||'').trim();d.validUntil=g('idValid')||'';
+  const ne=document.getElementById('idNoExp');d.noExpiry=!!(ne&&ne.checked&&d.kind==='Senior Citizen ID');return d}
+function saveId(){const d=readIdForm(),err=m=>{const e=document.getElementById('idErr');if(e)e.textContent=m};
+  if(!d.photo)return err('Add a photo of your ID.');if(!d.name||!d.num||!d.issuer)return err('Fill in all the fields.');
+  if(!d.noExpiry){if(!d.validUntil)return err('Add the date your ID is valid until.');if(new Date(d.validUntil+'T23:59:59').getTime()<Date.now())return err('This ID has expired.')}
+  const all=ids();all[S.idFor]={...d,at:Date.now()};store.set('ids',all);S.ptype=S.idFor;S.idDraft=null;S.view='pay';render();toast(`${d.kind} saved`)}
+// shrink the photo before keeping it on the phone
+function loadIdPhoto(file){if(!file)return;const r=new FileReader();r.onload=()=>{const img=new Image();img.onload=()=>{const sc=Math.min(1,900/Math.max(img.width,img.height)),c=document.createElement('canvas');c.width=Math.round(img.width*sc);c.height=Math.round(img.height*sc);c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+    readIdForm();S.idDraft.photo=c.toDataURL('image/jpeg',0.8);render()};img.src=r.result};r.readAsDataURL(file)}
 function viewPay(){if(!tripDir()){S.view='home';return viewHome()}
+  if(S.ptype!=='regular'&&!idValid(S.ptype))S.ptype='regular';
   const ac=S.type==='aircon',f=fare(ac,S.pick.km,S.dest.km,S.ptype),credit=store.get('credit',0),use=Math.min(credit,f.total),due=Math.round((f.total-use)*100)/100;
   return `<div class="stack"><button class="back" data-act="home">‹ Back</button><h1>Pay for your trip</h1>
     <div class="fld"><div class="fr static"><span class="dot" style="background:#0B1A13"></span><span class="ft"><small>From</small><b>${esc(S.pick.name)}</b></span></div>
@@ -316,21 +344,22 @@ function viewPay(){if(!tripDir()){S.view='home';return viewHome()}
     <div class="card stack" style="gap:10px">
       <div><p class="lbl">Bus type</p><div class="seg">${['aircon','ordinary'].map(k=>`<button data-btype="${k}" aria-pressed="${S.type===k}">${k==='aircon'?'Aircon':'Ordinary'}<small>${peso(fare(k==='aircon',S.pick.km,S.dest.km,S.ptype).total)}</small></button>`).join('')}</div></div>
       <div><p class="lbl">Passenger</p><div class="seg">${Object.entries(TYPE).map(([k,v])=>`<button data-ptype="${k}" aria-pressed="${S.ptype===k}">${v}</button>`).join('')}</div>
-        ${S.ptype!=='regular'?'<p class="fine" style="margin-top:6px">20% off. Show your ID to the conductor when you board.</p>':''}</div>
+        ${S.ptype!=='regular'?(()=>{const v=ids()[S.ptype];return `<div class="idok"><span>✓ ${esc(v.kind)} · ${v.noExpiry?'no expiry':'valid until '+esc(dfmt(v.validUntil))}</span><button class="linkbtn" data-act="editId">Change</button></div>`})():''}</div>
       <div><div class="kv"><span>Distance on the route</span><b>${f.km.toFixed(1)} km</b></div><div class="kv"><span>Fare, ${ac?'aircon':'ordinary'}</span><b>${peso(f.base)}</b></div>
         ${f.disc?`<div class="kv"><span>${TYPE[S.ptype]} discount</span><b>−${peso(f.disc)}</b></div>`:''}
-        <div class="kv"><span>Booking fee</span><b>${peso(f.fee)}</b></div>
         ${use?`<div class="kv"><span>Credit from an unused ticket</span><b>−${peso(use)}</b></div>`:''}
         <div class="kv"><span><b>To pay</b></span><b>${peso(due)}</b></div></div>
-      <p class="fine">Valid on any ${ac?'aircon':'ordinary'} bus going your way for 24 hours. Not used? The full amount goes back to you as credit. Sample fares for the demo.</p></div>
-    <label class="lbl" for="pname">Your first name (optional, so the conductor knows your stop)</label><input type="text" id="pname" maxlength="24" placeholder="e.g. Juan" value="${esc(store.get('name',''))}">
-    <div class="gcash"><span class="lg">G</span><div><b style="color:#0B1A13">${due?'GCash':'Paid with credit'}</b><p class="fine">Demo: no money is charged.</p></div></div>
+</div>
+    <label class="lbl" for="pname">First name (optional)</label><input type="text" id="pname" maxlength="24" placeholder="e.g. Juan" value="${esc(store.get('name',''))}">
+    <div class="gcash"><span class="lg">G</span><div><b style="color:#0B1A13">${due?'GCash':'Paid with credit'}</b></div></div>
     <button class="btn" id="confirmPay" data-act="confirmPay">${due?'Pay '+peso(due):'Use credit · '+peso(use)}</button></div>`}
 async function confirmPay(btn){
   const ac=S.type==='aircon',f=fare(ac,S.pick.km,S.dest.km,S.ptype),credit=store.get('credit',0),use=Math.min(credit,f.total);
   btn.disabled=true;btn.textContent='Paying…';const name=(document.getElementById('pname')||{}).value?.trim()||'';store.set('name',name);
   const id=Array.from(crypto.getRandomValues(new Uint8Array(6)),x=>x.toString(36).padStart(2,'0')).join('').slice(0,10),at=Date.now();
-  const t={id,aircon:ac,dir:tripDir(),fromName:S.pick.name,fromKm:S.pick.km,toName:S.dest.name,toKm:S.dest.km,type:S.ptype,name,total:f.total,credit:use,charged:Math.round((f.total-use)*100)/100,at,exp:at+VALID_MS};
+  if(S.ptype!=='regular'&&!idValid(S.ptype)){btn.disabled=false;S.ptype='regular';return render()}
+  const idv=S.ptype!=='regular'?ids()[S.ptype]:null;
+  const t={id,idValid:idv?(idv.noExpiry?'none':idv.validUntil):'',idKind:idv?idv.kind:'',aircon:ac,dir:tripDir(),fromName:S.pick.name,fromKm:S.pick.km,toName:S.dest.name,toKm:S.dest.km,type:S.ptype,name,total:f.total,credit:use,charged:Math.round((f.total-use)*100)/100,at,exp:at+VALID_MS};
   t.token=await makeToken(t);store.set('credit',Math.round((credit-use)*100)/100);const list=store.get('tickets',[]);list.unshift(t);store.set('tickets',list.slice(0,50));
   setTimeout(()=>{S.tab='tickets';S.view='ticket';S.ticketId=id;render();window.scrollTo(0,0)},600)}
 
@@ -351,7 +380,7 @@ function viewTicket(){const t=ticketsNow().find(x=>x.id===S.ticketId);if(!t){S.v
     ?`<div class="card" style="text-align:center"><h2>Not used · ${peso(t.total)} credited</h2><p class="fine">This ticket wasn't scanned within 24 hours, so the full amount went to your credit. It comes off your next trip.</p></div>`
     :`<div class="card" style="text-align:center"><span class="pill">Paid</span><h2 style="margin-top:8px">Your ticket from ${esc(t.fromName)} to ${esc(t.toName)} is paid</h2>
        <div class="qrbox" aria-label="Ticket QR code">${qrSVG(t.token)}</div><div class="code">${shortCode(t.id)}</div>
-       <p class="fine">Show this QR to the conductor when you board any ${kind} bus going ${way}. Works without signal.</p></div>`;
+</div>`;
   return `<div class="stack"><button class="back" data-act="tickets">‹ My tickets</button>${head}
     <div class="card"><div class="kv"><span>Trip</span><b>${esc(t.fromName)} → ${esc(t.toName)}</b></div><div class="kv"><span>Bus type</span><b>${t.aircon?'Aircon':'Ordinary'}</b></div>
       <div class="kv"><span>Passenger</span><b>${esc(t.name||'')}${t.name?' · ':''}${TYPE[t.type]}</b></div>
@@ -428,7 +457,7 @@ async function checkTicket(tok){
       used[t.i]={at:Date.now(),bus:bus.id,trip,amount:t.a,name:t.n,type:t.p,toName:t.tn,toKm:t.tk};store.set('used',used);
       store.set('board.'+trip,store.get('board.'+trip,0)+1);store.set('queue',store.get('queue',0)+1);
       sc={ok:true,who:`${t.n?t.n+' · ':''}${TYPE[t.p]||'Regular'}`,route:`${t.fn} → ${t.tn}`,code:shortCode(t.i),
-        note:[tAc&&!bus.aircon?'Aircon ticket on an ordinary bus: OK.':'',t.p!=='regular'?'Check the passenger\'s ID for the discount.':''].filter(Boolean).join(' ')}}}
+        note:[tAc&&!bus.aircon?'Aircon ticket on an ordinary bus: OK.':'',t.p!=='regular'?(t.iv==='none'?'ID on file, no expiry. Check it matches.':t.iv?`ID on file, valid until ${dfmt(t.iv)}. Check it matches.`:'Check the passenger\'s ID.'):''].filter(Boolean).join(' ')}}}
   S.scan=sc;stopCamera();render();try{navigator.vibrate&&navigator.vibrate(sc.ok?80:[60,60,60])}catch(e){}
 }
 async function startCamera(){
@@ -491,7 +520,7 @@ function viewOperator(){
 function render(){
   const roleBtn=(r,l)=>`<button data-role="${r}" aria-pressed="${S.role===r}">${l}</button>`,sp=speedFactor();let body='';
   if(S.role==='passenger'){
-    if(S.tab==='buses')body=S.view==='pay'?viewPay():S.view==='search'?viewSearch():S.view==='pin'?viewPin():viewHome();
+    if(S.tab==='buses')body=S.view==='idForm'?viewIdForm():S.view==='pay'?viewPay():S.view==='search'?viewSearch():S.view==='pin'?viewPin():viewHome();
     else body=S.view==='ticket'?viewTicket():S.view==='rate'?viewRate():viewTickets();
   } else if(S.role==='conductor')body=viewConductor();else body=viewOperator();
   destroyMap();document.body.classList.toggle('cond',S.role==='conductor');document.body.classList.toggle('op',S.role==='operator');
@@ -528,7 +557,8 @@ app.addEventListener('click',async e=>{
   if(d.tab){S.tab=d.tab;S.view=d.tab==='buses'?'home':'list';return render()}
   if(d.btype){S.type=d.btype;store.set('type',S.type);return render()}
   if(d.place){const p=PLACES.find(x=>x.name===d.place);return chosePlace(p.kind==='town'||p.kind==='terminal'?p.name:`${p.name}${p.name.includes(p.area)?'':', '+p.area}`,p.km)}
-  if(d.ptype){S.ptype=d.ptype;return render()}
+  if(d.ptype){if(d.ptype!=='regular'&&!idValid(d.ptype)){S.idFor=d.ptype;S.idDraft=null;S.view='idForm';render();window.scrollTo(0,0);return}S.ptype=d.ptype;return render()}
+  if(d.idkind){readIdForm();S.idDraft.kind=d.idkind;if(d.idkind!=='Senior Citizen ID')S.idDraft.noExpiry=false;return render()}
   if(d.ticket){S.ticketId=d.ticket;S.tab='tickets';S.view='ticket';render();window.scrollTo(0,0);return}
   if(d.star){S.rate.stars=+d.star;return render()}
   if(d.tag){S.rate.text=(document.getElementById('rtext')||{}).value??S.rate.text;const i=S.rate.tags.indexOf(d.tag);i<0?S.rate.tags.push(d.tag):S.rate.tags.splice(i,1);return render()}
@@ -549,6 +579,9 @@ app.addEventListener('click',async e=>{
     case 'ticketBack':S.view='ticket';return render();
     case 'toPay':S.ptype='regular';S.view='pay';render();window.scrollTo(0,0);return;
     case 'confirmPay':return confirmPay(t);
+    case 'editId':S.idFor=S.ptype;S.idDraft=null;S.view='idForm';render();window.scrollTo(0,0);return;
+    case 'idCancel':S.idDraft=null;S.view='pay';return render();
+    case 'idSave':return saveId();
     case 'expire':{const list=store.get('tickets',[]),tk=list.find(x=>x.id===S.ticketId);if(tk){tk.exp=Date.now()-1;store.set('tickets',list)}render();const k=ticketsNow().find(x=>x.id===S.ticketId);return toast(k&&k.credited?`${peso(k.total)} added to your credit`:'Done')}
     case 'rate':S.rate={stars:0,tags:[],text:''};S.view='rate';return render();
     case 'sendRate':{const list=store.get('tickets',[]),tk=list.find(x=>x.id===S.ticketId);tk.rated=S.rate.stars;store.set('tickets',list);
@@ -566,7 +599,7 @@ app.addEventListener('click',async e=>{
   }
 });
 app.addEventListener('input',e=>{if(e.target.id==='q'){S.q=e.target.value;const pos=e.target.selectionStart;render();const q=document.getElementById('q');if(q)q.setSelectionRange(pos,pos)}if(e.target.id==='rtext')S.rate.text=e.target.value});
-app.addEventListener('change',e=>{if(e.target.id==='condBus'){S.condBus=e.target.value;store.set('condBus',S.condBus);S.scan=null;S.alert=null;render()}});
+app.addEventListener('change',e=>{if(e.target.id==='idPhoto')return loadIdPhoto(e.target.files[0]);if(e.target.id==='idNoExp'){readIdForm();return render()}if(e.target.id==='condBus'){S.condBus=e.target.value;store.set('condBus',S.condBus);S.scan=null;S.alert=null;render()}});
 window.addEventListener('online',()=>render());window.addEventListener('offline',()=>render());
 
 render();setInterval(tick,1000);
@@ -577,5 +610,5 @@ function glide(ts){requestAnimationFrame(glide);if(!MAP||document.hidden||ts-las
     const r=mk.getElement()&&mk.getElement().querySelector('.rot');if(r){const rot=(st.dir==='N'?p.brg+180:p.brg)%360;r.style.transform=r.style.transform.replace(/rotate\([^)]*\)/,`rotate(${rot}deg)`)}}}
 requestAnimationFrame(glide);
 if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(()=>{});
-window.__gsbus={busState,eta,upcoming,nextDeparture,departures,boardingNow,atTerminal,BUSES,PLACES,TOWNS,LEN,fare,readToken,snap,S,render,dropoffs,checkAlerts};
+window.__gsbus={ids,idValid,busState,eta,upcoming,nextDeparture,departures,boardingNow,atTerminal,BUSES,PLACES,TOWNS,LEN,fare,readToken,snap,S,render,dropoffs,checkAlerts};
 })();
