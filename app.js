@@ -227,7 +227,7 @@ function viewHome(){const dir=tripDir(),held=dir&&ticketsNow().find(t=>ticketSta
     <div class="stack" id="busList">${atTerminal()?departureRows():busRows()}</div>
     ${!dir?'':held?`<button class="btn" data-ticket="${held.id}">Show my ticket for this trip</button><p class="fine" style="text-align:center">Already paid · valid until ${esc(dayTime(held.exp))}</p>`
       :`<div class="card trip"><div><p class="fine">${S.type==='aircon'?'Aircon':'Ordinary'} trip · ${f.km.toFixed(1)} km</p><b>${esc(S.pick.name)} → ${esc(S.dest.name)}</b></div><div class="tp">${peso(f.total)}</div></div>
-      <button class="btn" data-act="toPay">Pay for this trip</button>
+      <button class="btn buy" data-act="toPay">Buy a Ticket</button>
       <p class="fine" style="text-align:center">Pay ahead. Your ticket works on any ${S.type} bus going your way within 24 hours. Not used? It becomes credit for your next ride.</p>`}
     <p class="fine" style="text-align:center">No data where you are? In the pilot, text <b>BUS ${esc(S.pick.name.split(',').pop().trim().toUpperCase())}</b> to get the next arrivals by SMS.</p>
   </div>`}
