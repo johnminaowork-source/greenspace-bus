@@ -198,6 +198,22 @@ function upcoming(t=now()){const dir=tripDir();if(!dir)return [];const pk=S.pick
 function nextDeparture(t=now()){const dir=tripDir();if(!dir)return null;const pk=S.pick.km,term=dir==='N'?LEN:0;
   const c=BUSES.filter(b=>busType(b)===S.type).map(b=>busState(b,t)).filter(st=>st.dir!==dir)
     .map(st=>({st,m:eta(st,pk,dir),leaves:eta(st,term,dir),dir})).sort((a,b)=>a.m-b.m);return c[0]||null}
+// ---- terminal departures: when the pick-up is a terminal, list buses by when they leave it ----
+const atTerminal=()=>{const d=tripDir();if(!d)return false;return d==='S'?S.pick.km<=1.5:S.pick.km>=LEN-1.5};
+const termKmFor=d=>d==='S'?0:LEN;
+const bayOf=st=>1+Math.floor(hash(st.bus.id+'-'+st.leg)*8);   // demo bays 1–8; the pilot uses the terminal's real bay plan
+function departures(type=S.type,t=now()){const dir=tripDir(),tk=termKmFor(dir);
+  return BUSES.filter(b=>busType(b)===type).map(b=>busState(b,t)).map(st=>{const leaves=eta(st,tk,dir),boarding=st.status==='terminal'&&st.dir===dir;
+    return {st,leaves,boarding,arrivesIn:boarding?0:Math.max(0,leaves-DWELL)}}).filter(x=>x.leaves<=120).sort((a,b)=>a.leaves-b.leaves)}
+function departureRows(){const dir=tripDir(),deps=departures(),tn=S.type==='aircon'?'Aircon':'Ordinary',from=dir==='S'?'Bato':'Cebu City',term=dir==='S'?'Cebu South Bus Terminal':'the Bato terminal';
+  if(!deps.length)return `<div class="card"><p class="fine">No ${S.type} departures in the next 2 hours.</p></div>`;
+  const board=deps.filter(d=>d.boarding).length,soon=deps.filter(d=>!d.boarding&&d.arrivesIn<=60).length;
+  return `<div class="dtiles"><div class="dtile"><b>${board}</b><span>boarding now</span></div><div class="dtile"><b>${soon}</b><span>arriving in the next hour</span></div></div>
+    <p class="dh2">Departures from ${esc(term)} · ${tn} · ${esc(dirName(dir))}</p>`+deps.slice(0,6).map((d,i)=>{const [lv,cl]=LEVEL[d.st.level],at=now()+d.leaves*60000;
+    return `<div class="dep ${i===0?'next':''}"><div class="tm">${esc(tfmt(at).replace(/\s?[AP]M$/i,''))}<small>${/PM/i.test(tfmt(at))?'PM':'AM'} · ${d.leaves<1?'now':'in '+mins(d.leaves)}</small></div>
+      <span class="bno">Bus ${esc(d.st.bus.id)}</span>
+      <span class="t"><b>${d.boarding?`Boarding now · Bay ${bayOf(d.st)}`:`Arriving from ${from}`}</b><span>${d.boarding?`Leaves in ${mins(d.leaves)}`:d.arrivesIn<1?'Pulling in now':`Due at the terminal in ${mins(d.arrivesIn)}`}</span><br>
+      ${d.boarding?`<span class="pill ${cl}">${lv}</span>`:'<span class="pill gy">Not boarding yet</span>'}</span></div>`}).join('')}
 function viewHome(){const dir=tripDir(),held=dir&&ticketsNow().find(t=>ticketState(t)==='paid'&&Math.abs(t.fromKm-S.pick.km)<0.3&&Math.abs(t.toKm-S.dest.km)<0.3&&t.aircon===(S.type==='aircon'));
   const f=dir?fare(S.type==='aircon',S.pick.km,S.dest.km,'regular'):null,credit=store.get('credit',0);
   return `<div class="stack">
@@ -207,8 +223,8 @@ function viewHome(){const dir=tripDir(),held=dir&&ticketsNow().find(t=>ticketSta
     </div>
     ${credit>0?`<div class="credit">You have <b>${peso(credit)}</b> credit from an unused ticket. It comes off your next trip.</div>`:''}
     <div class="mapcard"><div id="map" class="map" role="region" aria-label="Map of buses heading your way"></div><button class="recenter" data-act="recenter" aria-label="Show my pick-up and the nearest bus">◎</button></div>
-    ${dir?`<div class="seg tabs2" role="tablist" aria-label="Bus type"><button role="tab" data-btype="aircon" aria-selected="${S.type==='aircon'}">Aircon</button><button role="tab" data-btype="ordinary" aria-selected="${S.type==='ordinary'}">Ordinary</button></div>`:''}
-    <div class="stack" id="busList">${busRows()}</div>
+    ${dir?`<div class="seg tabs2" role="tablist" aria-label="Bus type"><button role="tab" data-btype="aircon" aria-selected="${S.type==='aircon'}">Aircon${atTerminal()?`<small>${departures('aircon').length} in the next 2 h</small>`:''}</button><button role="tab" data-btype="ordinary" aria-selected="${S.type==='ordinary'}">Ordinary${atTerminal()?`<small>${departures('ordinary').length} in the next 2 h</small>`:''}</button></div>`:''}
+    <div class="stack" id="busList">${atTerminal()?departureRows():busRows()}</div>
     ${!dir?'':held?`<button class="btn" data-ticket="${held.id}">Show my ticket for this trip</button><p class="fine" style="text-align:center">Already paid · valid until ${esc(dayTime(held.exp))}</p>`
       :`<div class="card trip"><div><p class="fine">${S.type==='aircon'?'Aircon':'Ordinary'} trip · ${f.km.toFixed(1)} km</p><b>${esc(S.pick.name)} → ${esc(S.dest.name)}</b></div><div class="tp">${peso(f.total)}</div></div>
       <button class="btn" data-act="toPay">Pay for this trip</button>
@@ -231,7 +247,8 @@ function busRows(){const ups=upcoming();const dir=tripDir();
       <span class="t"><b>${tn}${i===0?' <span class="ntag">Nearest</span>':''}</b><span>${where}</span><br><span class="pill ${cl}" style="margin-top:4px">${lv}</span></span>
       <span class="eta"><b>${mins(m)}</b><span>${st.estimated?'about · ':''}to you</span></span></div>`}).join('')}
 function homeMap(){
-  mountMap('map',{pick:S.pick,dest:S.dest,states:()=>{const ups=upcoming();if(!ups.length){const n=nextDeparture();return n?[{st:n.st,nearest:true,faded:false,tag:'Next',label:'leaves in '+mins(n.leaves)}]:[]}
+  mountMap('map',{pick:S.pick,dest:S.dest,states:()=>{if(atTerminal())return departures().slice(0,6).map((d,i)=>({st:d.st,nearest:i===0,faded:i>0,tag:'Next',label:d.leaves<1?'leaving':'leaves in '+mins(d.leaves)}));
+    const ups=upcoming();if(!ups.length){const n=nextDeparture();return n?[{st:n.st,nearest:true,faded:false,tag:'Next',label:'leaves in '+mins(n.leaves)}]:[]}
     return ups.slice(0,8).map((u,i)=>({st:u.st,nearest:i===0,faded:i>0,label:mins(u.m)}))}});
 }
 
@@ -495,7 +512,7 @@ function tick(){
   if(document.hidden&&S.role!=='conductor')return;
   if(S.role==='conductor'){const changed=checkAlerts();const busy=S.camera||document.querySelector('.sheet')||(document.activeElement&&['INPUT','SELECT'].includes(document.activeElement.tagName))||document.querySelector('details[open]');
     if(!busy&&(changed||S.ctab==='drops'||Date.now()-lastFull>4000)){lastFull=Date.now();render()}return}
-  if(S.role==='passenger'&&S.tab==='buses'&&S.view==='home'){updateMap(false);if(Date.now()-lastFull>3000){lastFull=Date.now();const l=document.getElementById('busList');if(l)l.innerHTML=busRows()}return}
+  if(S.role==='passenger'&&S.tab==='buses'&&S.view==='home'){updateMap(false);if(Date.now()-lastFull>3000){lastFull=Date.now();const l=document.getElementById('busList');if(l)l.innerHTML=atTerminal()?departureRows():busRows()}return}
   // the passenger's screen flips to "Ticket confirmed" as soon as the conductor scans (same phone in this demo; over the network in the pilot)
   if(S.role==='passenger'&&S.tab==='tickets'){const before=JSON.stringify(store.get('tickets',[]).map(ticketState));const after=JSON.stringify(ticketsNow().map(ticketState));
     if(before!==after){render();const t=ticketsNow().find(x=>x.id===S.ticketId);if(t&&ticketState(t)==='confirmed'){toast(`Ticket confirmed · Bus ${t.bus}. Enjoy the ride!`);try{navigator.vibrate&&navigator.vibrate(120)}catch(e){}}}return}
@@ -559,5 +576,5 @@ function glide(ts){requestAnimationFrame(glide);if(!MAP||document.hidden||ts-las
     const r=mk.getElement()&&mk.getElement().querySelector('.rot');if(r){const rot=(st.dir==='N'?p.brg+180:p.brg)%360;r.style.transform=r.style.transform.replace(/rotate\([^)]*\)/,`rotate(${rot}deg)`)}}}
 requestAnimationFrame(glide);
 if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(()=>{});
-window.__gsbus={busState,eta,upcoming,nextDeparture,BUSES,PLACES,TOWNS,LEN,fare,readToken,snap,S,render,dropoffs,checkAlerts};
+window.__gsbus={busState,eta,upcoming,nextDeparture,departures,atTerminal,BUSES,PLACES,TOWNS,LEN,fare,readToken,snap,S,render,dropoffs,checkAlerts};
 })();
