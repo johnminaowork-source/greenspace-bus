@@ -357,13 +357,13 @@ function viewPay(){if(!tripDir()){S.view='home';return viewHome()}
         <div class="kv"><span><b>To pay</b></span><b>${peso(due)}</b></div></div>
 </div>
     <label class="lbl" for="pname">First name (optional)</label><input type="text" id="pname" maxlength="24" placeholder="e.g. Juan" value="${esc(store.get('name',''))}">
-    ${due?`<div><p class="lbl">Pay with</p><div class="pms">${PM.map(m=>`<button class="pm" data-pm="${m.k}" aria-pressed="${S.pm===m.k}"><span class="pmi">${m.i}</span>${m.n}</button>`).join('')}</div></div>
+    ${due?`<div><p class="lbl">Pay with</p><div class="pms">${PM.map(m=>`<button class="pm" data-pm="${m.k}" aria-pressed="${S.pm===m.k}"><span class="pmi pmi-${m.k}">${m.i}</span>${m.n}</button>`).join('')}</div></div>
       ${S.pm==='card'?`<div class="card stack" style="gap:8px"><input type="text" id="ccNum" inputmode="numeric" autocomplete="cc-number" placeholder="Card number" maxlength="23">
         <div class="row" style="gap:8px"><input type="text" id="ccExp" inputmode="numeric" autocomplete="cc-exp" placeholder="MM/YY" maxlength="5"><input type="text" id="ccCvc" inputmode="numeric" autocomplete="cc-csc" placeholder="CVC" maxlength="4"></div></div>`
        :S.pm==='bank'?`<select id="bankSel" aria-label="Bank"><option value="">Choose your bank</option>${BANKS.map(b=>`<option${store.get('bank','')===b?' selected':''}>${b}</option>`).join('')}</select>`:''}
       <p class="err" id="payErr" role="alert"></p>`:''}
     <button class="btn" id="confirmPay" data-act="confirmPay">${due?'Pay '+peso(due):'Use credit · '+peso(use)}</button></div>`}
-const PM=[{k:'gcash',n:'GCash',i:'G'},{k:'maya',n:'Maya',i:'M'},{k:'card',n:'Card',i:'💳'},{k:'bank',n:'Bank',i:'🏦'}];
+const PM=[{k:'gcash',n:'GCash',i:'G'},{k:'maya',n:'Maya',i:'maya'},{k:'card',n:'Card',i:'💳'},{k:'bank',n:'Bank',i:'🏦'}];
 const BANKS=['AUB','BDO','BPI','China Bank','Landbank','Metrobank','PNB','RCBC','Security Bank','UnionBank'];
 // returns the label to show on the ticket, or null after showing what's missing
 function payMethod(){const err=m=>{const e=document.getElementById('payErr');if(e)e.textContent=m;return null},v=id=>((document.getElementById(id)||{}).value||'').trim();
