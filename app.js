@@ -520,7 +520,7 @@ function viewOperator(){
   const onRoad=sts.filter(s=>s.status==='moving').length,pax=sts.reduce((a,s)=>a+s.onboard,0),todayStr=new Date().toDateString(),appToday=used.filter(u=>new Date(u.at).toDateString()===todayStr);
   const avg=ratings.length?(ratings.reduce((a,r)=>a+r.stars,0)/ratings.length).toFixed(1):'–';
   return `<div class="stack">
-    <div><h1>Fleet today · Cebu South Bus Terminal – Bato via Oslob</h1><p class="fine">Live positions, passengers on board, fares recorded and feedback. Demo data.</p></div>
+    <div class="ophead"><div><h1>Fleet today · Cebu South Bus Terminal – Bato via Oslob</h1><p class="fine">Live positions, passengers on board, fares recorded and feedback. Demo data.</p></div><a class="btn replink" href="reports.html">Reports ›</a></div>
     <div class="tiles"><div class="tile"><span>Buses on the road</span><b>${onRoad} / ${BUSES.length}</b></div><div class="tile"><span>Passengers on board now</span><b>${pax.toLocaleString('en-PH')}</b></div>
       <div class="tile"><span>App tickets scanned today</span><b>${appToday.length}</b></div><div class="tile"><span>Average rating</span><b>${avg}${ratings.length?' ★':''}</b></div></div>
     <div class="card"><h2>Live map</h2><div id="map" class="map op" style="margin-top:8px"></div></div>

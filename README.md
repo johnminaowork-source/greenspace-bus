@@ -29,6 +29,14 @@ the phone locked and without internet.
 
 **Operator:** live map of the fleet, passengers on board, app tickets, cash recorded and feedback.
 
+**Reports** (`/reports`, also linked from the Operator view): a dashboard for Ceres, behind an access code. Overview, Money,
+Riders, Buses & conductors, and Feedback, for today, 7 days, 30 days, this month or any date range, Aircon and/or Ordinary,
+with a CSV download (one row per bus per day). It compares each period with the one before, flags buses whose cash handed
+in is more than 2% short of what their recorded passengers should have paid, and shows discounts, unused tickets turned
+into credit, and rider reviews. In the demo the history is simulated (the same numbers every time for the same day), and
+tickets and ratings made in the demo on the same device are added to today. In the pilot, Ceres staff sign in with their
+work email and the numbers come from the ticket database.
+
 What is simulated in the demo:
 - **Buses** move from the clock, so every phone shows the same buses. The demo runs 10× faster by default; **Real time** switches to real speed.
 - **Weak signal** between Alcoy and Boljoon: the app shows where a bus was last seen and estimates where it is now.
